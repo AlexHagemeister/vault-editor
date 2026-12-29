@@ -22,12 +22,16 @@ test('everything else is left alone', () => {
 })
 
 const AT = 'http://localhost:8795/v/'
-type Ran = { ran: string[]; toasts: string[] }
+type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[] }
 function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
-  const seen: Ran = { ran: [], toasts: [] }
+  const seen: Ran = { ran: [], toasts: [], posted: [], comments: [] }
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('http.fetch', (_: any, e: any) => {
     if (!isUp) throw new Error('refused')
+    if (e.url.endsWith('_comments')) {
+      if ((e.init ?? e).body) seen.posted.push([(e.init ?? e).headers.Origin, JSON.parse((e.init ?? e).body)])
+      return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ comments: seen.comments, text: 'the comments', missing: ['9'] }) } }
+    }
     const text = e.url.includes('_find') ? JSON.stringify(new URL(e.url).searchParams.getAll('t').map(t => (t === 'pt.md' ? '/v/garden/t.md' : null))) : '{}'
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
@@ -72,3 +76,23 @@ for (const [exitCode, runs, notices] of [[1, 3, 1], [3, 1, 0]] as const) {
     expect(seen.toasts.length).toBe(notices)
   })
 }
+
+test('Claude hears of comments once, reads them, and answers them', async ($, on) => {
+  mock.clock(on)
+  const seen = world(on)
+  const notes: (readonly string[] | undefined)[] = []
+  on('tool.register', (_: any, e: any) => ({ value: { tool: `mcp__vault-editor__${e.name}` } }))
+  on('prompt.submit', (_: any, e: any) => (notes.push(e.context), { text: e.text }))
+  await $.session.start({ cwd: '/v/garden', surface: 'desktop', isInteractive: true })
+  await new Promise(done => setTimeout(done, 200))
+  const say = async (text: string) => (await $.prompt.submit({ text } as never), notes.at(-1)?.join() ?? '')
+  expect(await say('hi')).toBe('')
+  seen.comments = [{ id: '1', path: 'a.md', note: 'x' }, { id: '2', path: 'b.md', note: 'y', answer: 'Done.' }]
+  expect(await say('take a look')).toContain('1 open comment in Vault Editor, on a.md.')
+  expect(await say('and now?')).toBe('')
+  const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
+  expect(read.result).toContain('the comments')
+  const answered = await $.tool.call({ tool: 'mcp__vault-editor__answer_comments', answers: [{ id: '1', answer: 'Fixed.' }] } as never) as any
+  expect(answered.result).toContain('1 still open. The user changed or removed these')
+  expect(seen.posted).toEqual([['http://localhost:8795', { answers: [{ id: '1', answer: 'Fixed.' }] }]])
+})

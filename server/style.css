@@ -105,16 +105,22 @@ mark { background: #ffd54a66; color: inherit; border-radius: 2px; }
 
 /* comments */
 ::highlight(comment) { background: #ffd54a55; }
+::highlight(answered) { background: #3fa35a40; }
 #hint, #write { position: absolute; z-index: 12; box-shadow: 0 4px 16px #0004; }
 #hint { background: var(--card); }
 #write { width: min(24rem, 92vw); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .6rem; }
 #write textarea, #tray textarea { width: 100%; font: inherit; font-size: .9em; line-height: 1.4; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .5em; resize: vertical; }
 #write > div { display: flex; gap: .4rem; margin-top: .4rem; }
 #tray { position: fixed; right: .8rem; bottom: .8rem; z-index: 8; max-width: min(26rem, 94vw); font-size: 14px; line-height: 1.4; }
-#tray > div { display: flex; gap: .35rem; justify-content: flex-end; }
+#tray > div:last-child { display: flex; gap: .35rem; justify-content: flex-end; }
 #tray button { font-size: 13px; box-shadow: 0 2px 8px #0003; }
 #tray button.main { background: var(--link); color: var(--bg); border-color: transparent; }
-#tray ul { list-style: none; margin: 0 0 .5rem; padding: .3rem .9rem; max-height: 55vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0004; }
+#tray .list { margin: 0 0 .5rem; padding: .3rem .9rem; max-height: 60vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0004; }
+#tray ul { list-style: none; margin: 0; padding: 0; }
+#tray .list p { margin: .6em 0; color: var(--soft); }
+#tray .list p button { box-shadow: none; padding: .1em .6em; }
+#tray .answer { white-space: pre-wrap; border-left: 3px solid #3fa35a; padding-left: .5em; margin: .2em 0 .5em; }
+#tray .answer::before { content: 'Claude: '; color: var(--faint); }
 #tray li { padding: .6em 0; border-bottom: 1px solid var(--line); }
 #tray li:last-child { border: 0; }
 #tray li button { box-shadow: none; margin-right: .3rem; padding: .1em .6em; }

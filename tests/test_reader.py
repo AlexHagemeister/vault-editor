@@ -3,7 +3,7 @@ import http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, temp
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import pages, reader, vault
+import comments, pages, reader, vault
 
 with socket.socket() as s:
     s.bind(('127.0.0.1', 0))
@@ -311,6 +311,46 @@ class Pages(unittest.TestCase):
         self.refused(403, self.f.source, 'papers/lease.md')
 
 
+class Commenting(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(setattr, comments, 'HOME', comments.HOME)
+        comments.HOME = tmp.name
+        self.c = comments.Comments('v')
+
+    def one(self, id, **more):
+        return {'id': id, 'path': 'a.md', 'raw': 'some words', 'at': 3, 'near': '', 'section': 'Top', 'note': f'Note {id}', **more}
+
+    def test_from_a_page_to_claude_and_back(self):
+        self.assertEqual(self.c.all()['comments'], [])
+        first = self.c.change({'put': [self.one('1'), self.one('2', path='b.md', raw='', section='')]})
+        text = self.c.for_claude('/v')
+        self.assertIn('# /v/a.md\n\n[1] On the words "some words" (under "Top"), the user says:\nNote 1', text)
+        self.assertIn('[2] On the whole page, the user says:', text)
+        got = self.c.change({'answers': [{'id': '1', 'answer': 'Fixed it.'}, {'id': 'gone', 'answer': 'x'}]})
+        self.assertNotEqual(got['version'], first['version'])
+        self.assertEqual((got['missing'], got['comments'][0]['answer']), (['gone'], 'Fixed it.'))
+        self.assertNotIn('Note 1', self.c.for_claude('/v'))
+        # Undo puts one back as it was. An edited one is new and open.
+        self.c.change({'remove': ['1']})
+        self.assertEqual(self.c.change({'put': [got['comments'][0]]})['comments'][-1], got['comments'][0])
+        self.c.change({'remove': ['1'], 'put': [self.one('3', note='Again')]})
+        self.assertIn('Again', self.c.for_claude('/v'))
+
+    def test_what_is_not_a_comment_is_refused(self):
+        self.c.change({'put': [self.one('1')]})
+        for bad in ([], {'put': 'x'}, {'put': [{}]}, {'put': [self.one('2', note=' ')]}, {'put': [self.one('2', note='x' * 30000)]},
+                    {'answers': [{'id': 1}]}, {'put': [self.one(str(n)) for n in range(600)]}):
+            with self.assertRaises(vault.Refused):
+                self.c.change(bad)
+        self.assertEqual(len(self.c.all()['comments']), 1)
+        pathlib.Path(self.c.file).write_text('{broken')
+        with self.assertRaises(vault.Refused):
+            self.c.change({'put': [self.one('2')]})
+        self.assertEqual(pathlib.Path(self.c.file).read_text(), '{broken')
+
+
 class Running(unittest.TestCase):
     """The real thing: two folders, one reader."""
 
@@ -386,7 +426,14 @@ class Running(unittest.TestCase):
         self.assertEqual(file.read_text(), 'saved')
         self.assertEqual(self.post(save, new)[0], 409)
         self.assertNotEqual(self.get(path(one) + '_stamp/a.md')[1], self.get(path(two) + '_stamp/a.md')[1])
-        self.assertEqual(json.loads(self.get(path(one) + '_stamp/gone.md')[1]), {'stamp': None})
+        self.assertEqual(json.loads(self.get(path(one) + '_stamp/gone.md')[1])['stamp'], None)
+        # Comments stay in their folder, and only the reader's own pages and programs here can leave them.
+        note = {'put': [{'id': '1', 'path': 'a.md', 'raw': '', 'near': '', 'section': '', 'at': 0, 'note': 'Hello'}]}
+        self.assertEqual(self.post(path(one) + '_comments', note, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_comments', ['x'])[0], 400)
+        self.assertEqual(self.post(path(one) + '_comments', note)[0], 200)
+        self.assertIn('Hello', json.loads(self.get(path(one) + '_comments')[1])['text'])
+        self.assertEqual(json.loads(self.get(path(two) + '_comments')[1])['comments'], [])
         # Opening a page in its app, with a stand-in for the app.
         opened = pathlib.Path(self.tmp, 'opened')
         open_it = path(one) + '_open/a.md'

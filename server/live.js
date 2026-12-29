@@ -129,7 +129,8 @@ const isSelecting = () => !getSelection().isCollapsed && article.contains(getSel
 let told = ''  // the stamp of a change that waits for a selection to go
 async function keepUp() {
   if (document.hidden || writer) return
-  const now = (await ask('/_stamp' + pathUrl(here))).stamp
+  const { stamp: now, comments: theirs } = await ask('/_stamp' + pathUrl(here))
+  if (theirs !== listAt) await loadComments()
   if (now === null) return tell('This file was moved or deleted. This is how it was.', null, 'gone')
   if (news.className === 'gone') { news.className = ''; drawNews() }
   if (now === stamp) return
