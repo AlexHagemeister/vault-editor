@@ -11,6 +11,7 @@ A Claude Code plugin that opens markdown folders as clean pages beside the chat.
 - `server/render.py` turns markdown into HTML, with Obsidian's syntax added to mistune as rules. `formula.py` draws LaTeX, and `pages.py` puts the page around it.
 - `server/reader.js`, `comments.js`, `editor.js` and `live.js` run in the page, in that order, and share names. `live.js` keeps an open page up with its file.
 - `server/typing.js` is the box a page is edited in, and `editor.js` what goes around it: the file, its version, drafts, and staying at the same place. It loads only when someone edits. **The text is never turned into something else and back.** The box holds the file's own text, and what looks finished is drawn over it. Callouts, tables, formulas, pictures, embedded pages and HTML are drawn by `render.py` (`/_draw`), so there is no second way to draw them. A rule for Obsidian's syntax within a line is in both files, so change them together.
+- `server/favor.py` and `favor.js` are the card that asks for a star or a coffee after a while. It asks rarely, takes no for an answer forever, and sends nothing: a button opens a page in the person's browser.
 - `server/mistune/`, `server/latex2mathml/`, `server/codemirror/` and `server/icons/` are copies of other people's work. `VENDORED.txt` in each says what was changed. `build/codemirror/` is only for making the last one again.
 
 ## Rules
