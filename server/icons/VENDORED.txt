@@ -1,0 +1,18 @@
+icons.svg holds these icons from Lucide 1.8.0 (https://lucide.dev), ISC, some of them from Feather, MIT, see LICENSE.
+Their lines are unchanged. They stand in one row, 24 wide each, in this order:
+
+  0 info
+  1 lightbulb
+  2 circle-check
+  3 circle-question-mark
+  4 triangle-alert
+  5 zap
+  6 list
+  7 quote
+  8 chevron-right
+  9 check
+ 10 external-link
+ 11 message-square-plus
+ 12 panel-left
+
+server/style.css draws one by its number (--icon). Add new ones at the end, and widen the viewBox.

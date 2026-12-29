@@ -38,7 +38,7 @@ const isCmd = e => !e.altKey && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && 
 const keys = key => (isMac ? 'Cmd+' : 'Ctrl+') + key
 
 // ---- Hover previews: the start of a page, or a footnote's source ----
-let card, showTimer, hideTimer, turn = 0
+let card, showTimer, hideTimer, over = null, turn = 0
 const seen = {}
 function hideCard() {
   turn++
@@ -80,15 +80,38 @@ async function showCard(a) {
   card.onmouseleave = hideSoon
 }
 document.addEventListener('mouseover', e => {
-  const a = e.target.closest('main a.pg, main a.footnote-ref')
-  if (!a) return
+  over = e.target.closest('main a.pg, main a.footnote-ref')
+  if (!over || (isEdited(over) && !isCmd(e))) return
   clearTimeout(hideTimer)
   clearTimeout(showTimer)
+  const a = over
   showTimer = setTimeout(() => showCard(a), 300)
 })
 document.addEventListener('mouseout', e => {
   if (e.target.closest('main a')) hideSoon()
 })
+// A click is for something else than reading the card, unless it is in the card.
+document.addEventListener('mousedown', e => { if (!e.target.closest('#peek')) hideCard() }, true)
+// Where someone is typing, a card would be in the way, so it shows only while Cmd (or Ctrl) is held.
+const isEdited = a => !!a.closest('#editor')
+document.addEventListener('keydown', e => {
+  const a = over
+  if (!a?.isConnected || !isEdited(a)) return
+  clearTimeout(showTimer)  // Cmd and another key is a shortcut
+  if (!/^(Meta|Control)$/.test(e.key) || !isCmd(e)) return
+  clearTimeout(hideTimer)
+  showTimer = setTimeout(() => showCard(a), 300)
+})
+document.addEventListener('keyup', e => { if (/^(Meta|Control)$/.test(e.key) && document.getElementById('editor')) hideCard() })
+
+// ---- A few words under the buttons at the top right ----
+let quiet
+/** Says it until something else is said, or for `ms`. */
+function remark(text, ms) {
+  clearTimeout(quiet)
+  document.querySelector('#actions .note').textContent = text
+  if (ms) quiet = setTimeout(() => remark(''), ms)
+}
 
 // ---- The files, asked for once, when something first needs them ----
 let listing
@@ -155,7 +178,7 @@ function openOutline() {
 }
 document.addEventListener('mousedown', e => { if (!e.target.closest('#outline, #contents')) closeOutline() })
 document.body.append(side, el('div', { id: 'bar' },
-  el('button', { textContent: '\u2630', title: `Folders (${keys('\\')})`, onclick: () => setSide(!document.body.classList.contains('side')) }),
+  el('button', { id: 'folders', className: 'icon', ariaLabel: 'Folders', title: `Folders (${keys('\\')})`, onclick: () => setSide(!document.body.classList.contains('side')) }),
   el('button', { textContent: 'Find', title: `Find a page (${keys('O')})`, onclick: () => openFinder() }),
   el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' }),
   el('button', { id: 'contents', textContent: 'Contents', title: 'Headings on this page', hidden: headings().length < 3, onclick: () => (outline ? closeOutline() : openOutline()) })))
@@ -225,11 +248,14 @@ function openFinder() {
   const draw = async () => {
     const mine = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean)
     clearTimeout(timer)
-    if (!words.length) return out.replaceChildren()
     let names
-    try { names = byName(await files(), words) } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
+    try {
+      const all = await files()
+      names = words.length ? byName(all, words)
+        : all.filter(([path]) => path !== here).sort((a, b) => b[2] - a[2]).slice(0, 8).map(([path, title]) => ({ path, title }))
+    } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
     if (mine !== asked) return
-    out.replaceChildren(...(names.length ? [head('Names'), ...names.map(x => row(x, words))] : []))
+    out.replaceChildren(...(names.length ? [head(words.length ? 'Names' : 'Recently changed'), ...names.map(x => row(x, words))] : []))
     on = 0
     light(0)
     if (words.join('').length < 3) return
@@ -243,6 +269,7 @@ function openFinder() {
     }, 150)
   }
   input.oninput = draw
+  draw()
   input.onkeydown = e => {
     if (e.key === 'ArrowDown') light(on + 1)
     else if (e.key === 'ArrowUp') light(on - 1)
@@ -253,7 +280,7 @@ function openFinder() {
 }
 document.querySelectorAll('button.find').forEach(b => { b.onclick = openFinder })
 document.addEventListener('keydown', e => {
-  const cmd = isCmd(e), typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
+  const cmd = isCmd(e), typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable
   if (e.key === 'Escape') { closeOutline(); if (!finder) tuck(); hideCard(); closeFinder() }
   else if ((cmd && (e.key === 'o' || e.key === 'k')) || (e.key === '/' && !typing)) { e.preventDefault(); openFinder() }
   else if (cmd && e.key === '\\') { e.preventDefault(); setSide(!document.body.classList.contains('side')) }

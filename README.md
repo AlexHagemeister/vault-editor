@@ -7,7 +7,8 @@ Claude Code shows a linked markdown file as raw text, with `[[links]]` and footn
 - **It reads like Obsidian.** `[[wikilinks]]`, embedded pages and pictures, callouts, formulas, footnotes, tables and task lists all work. Hover over a link to see the start of its page.
 - **It keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up. A button takes you to changes further down.
 - **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, jump around a long page from Contents, see what changed lately, and see which pages link to this one.
-- **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose. One button opens the page in Obsidian, or in the app you use for markdown.
+- **Editing the page as it looks.** Press Cmd+E and type into the page itself, then Cmd+S to save. It stays where it was and looks the same, and the markdown shows only where your cursor is. Typing `[[` offers page names, a checkbox can be clicked, and Cmd+click opens a link. One button switches to the plain text and back. The file keeps exactly what you wrote: nothing is reformatted.
+- **Nothing gets lost.** If Claude or anything else changed the file while you were editing, nothing is overwritten: you see both versions and choose. Unsaved changes are still there after you leave the page. One button opens the page in Obsidian, or in the app you use for markdown.
 - **Comments, like in a shared doc.** Select some words, press C, and say what's off, on as many pages as you like. Then tell Claude in chat to take a look at what you said. It reads your comments, makes the changes, and answers each one on the page.
 
 On Linux, use Ctrl for Cmd.
@@ -67,6 +68,6 @@ claude plugin test .             # the chat side
 python3 tests/test_reader.py     # the reader
 ```
 
-What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Two libraries are copied in, both trimmed: [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw.
+What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Three libraries and a few icons are copied in. [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw; both are trimmed. [CodeMirror](https://codemirror.net) (MIT) is the box you type in, as one file that `build/codemirror` can make again. The icons are from [Lucide](https://lucide.dev) (ISC).
 
 MIT license. Made by [Alex Hagemeister](https://alexhagemeister.dev).
