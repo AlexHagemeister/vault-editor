@@ -1,7 +1,7 @@
 """The HTML around a page: its frame, the folder's front page, and the preview on hover."""
 import html, os, re, time
 
-from render import IMAGES, anchor, excerpt
+from render import IMAGES, anchor, elements, excerpt
 from vault import is_page, stem
 
 
@@ -15,12 +15,14 @@ def peek(vault, rel, at=''):
     has_part = at and f' id="{html.escape(at)}"' in body
     body = excerpt(body, at)
     out, size = '' if has_part or re.match(r'\s*<h1\b', body) else f'<h1>{html.escape(title)}</h1>', 0
-    for tag, rest in re.findall(r'<(p|ul|ol|h[1-4]|table|blockquote|pre)\b(.*?)</\1>', body, re.S):
-        out += f'<{tag}{rest}</{tag}>'
-        size += len(re.sub('<[^>]+>', '', rest))
-        if size > 900:
+    blocks = list(elements(body))
+    for start, end in blocks:
+        out += body[start:end]
+        size += len(re.sub('<[^>]+>', '', body[start:end]))
+        if size > 900 or len(out) > 50_000:
             break
-    return out
+    # A page's own HTML may never be closed. Then no part of it is whole, and the browser closes it.
+    return out if blocks else out + body
 
 
 def table_of(props, find=lambda target: None):
@@ -51,22 +53,33 @@ def table_of(props, find=lambda target: None):
         f'<tr><th>{html.escape(name)}</th><td>{"<br>".join(map(clean, values))}</td></tr>' for name, values in rows) + '</table>'
 
 
-def page(vault, rel, nonce):
-    title, props, body = vault.render(rel)
-    stamp = vault.stamp(rel, is_drawn=True)
-
+def properties_box(vault, rel, props):
     def find(target):
         to = vault.resolve(target, rel, True)
         return vault.url(to) + anchor(target) if to else None
-    shown = f'<details><summary>Properties</summary>{table_of(props, find)}</details>' if props else ''
+    return f'<details><summary>Properties</summary>{table_of(props, find)}</details>' if props else ''
+
+
+def drawn(vault, rel, asked):
+    """What the editor asks for: parts of the page as HTML, and its properties box. See Folder.pieces."""
+    pieces = vault.pieces(rel, asked)
+    props = asked.get('properties')
+    return {'pieces': pieces, 'properties': properties_box(vault, rel, props) if isinstance(props, str) else ''}
+
+
+def page(vault, rel, nonce):
+    title, props, body = vault.render(rel)
+    stamp = vault.stamp(rel, is_drawn=True)
+    shown = properties_box(vault, rel, props)
     # Many files open with their own title.
     first = re.match(r'\s*<h1\b[^>]*>', body)
     head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
     why = vault.locked(rel)
-    edit = (f' &middot; <span title="{html.escape(why)}">Read-only</span>' if why
-            else ' <button id=edit>Edit</button>')
-    app = f' <button id=open>Open {"in Obsidian" if vault.app(rel) else "file"}</button>'
-    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}{edit}{app}</div>{head}{shown}{body}', nonce, stamp)
+    edit = f'<span class=path title="{html.escape(why)}">Read-only</span>' if why else '<button id=edit>Edit</button>'
+    actions = ''.join(f'<button id={name} class=icon title="{label}" aria-label="{label}"></button>' for name, label in (
+        ('comment', 'Comment on this page'), ('open', f'Open in {"Obsidian" if vault.app(rel) else "its app"}')))
+    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}</div>{head}{shown}{body}', nonce, stamp,
+                 f'<div id=actions><div>{actions}{edit}</div><div class=note role=status></div></div>')
 
 
 def home(vault, nonce):
@@ -82,11 +95,11 @@ def home(vault, nonce):
     return frame(vault, os.path.basename(vault.root), '', f'<h1>{name}</h1><p><button class=find>Find a page</button></p>{start}{body}', nonce)
 
 
-def frame(vault, title, rel, main, nonce, stamp=''):
+def frame(vault, title, rel, main, nonce, stamp='', actions=''):
     """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing;
     live.js, keeping up with the file."""
     return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}" data-stamp="{stamp}"', main,
-                    ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live')))
+                    actions + ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live')))
 
 
 def document(title, attrs, main, end=''):

@@ -138,7 +138,8 @@ async function keepUp() {
   if (news.className === 'gone') { news.className = ''; drawNews() }
   if (now === stamp) return
   if (editing) {
-    await editing.look?.()
+    if (!editing.look) return  // it is still opening, and looks at this change the next time
+    await editing.look()
     stamp = now
     return
   }
@@ -170,17 +171,15 @@ if (!here) setInterval(() => { if (!document.hidden && !writer && (list.length |
 if (here && stamp) {
   const again = () => keepUp().catch(() => {}).finally(() => setTimeout(again, LOOK_MS))
   setTimeout(again, LOOK_MS)
-  const button = document.getElementById('open'), label = button.textContent
+  const button = document.getElementById('open')
   button.onclick = async () => {
     button.disabled = true
-    button.textContent = 'Opening\u2026'
-    let ms = 1500
+    remark('Opening\u2026', 1500)
     try {
       await ask('/_open' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
     } catch (err) {
-      button.textContent = err.message
-      ms = 4000
+      remark(err.message, 6000)
     }
-    setTimeout(() => { button.textContent = label; button.disabled = false }, ms)
+    button.disabled = false
   }
 }

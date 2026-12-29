@@ -1,8 +1,10 @@
-// Editing a page as plain text: the Edit button or Cmd+E, Save or Cmd+S, then Close.
+// Editing a page: the Edit button or Cmd+E, Save or Cmd+S, then Close. The box the text is in is typing.js, which
+// loads when someone edits. Here is what goes around it: the file, its version, drafts, and staying at the same place.
 // The reader refuses a save when the file changed after it was opened, and what
 // you typed is kept in this browser until it is saved or thrown away.
-// Uses el, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting and
-// closeWriter from comments.js.
+// Uses el, remark, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
+// closeWriter, article, textMap and closeHint from comments.js.
+const nonce = document.currentScript.nonce  // which lets the page load typing.js too
 const editButton = document.getElementById('edit')
 const forgetDraft = id => { try { localStorage.removeItem(`${base} draft ${id}`) } catch {} }
 /** Keeps a draft for this tab for as long as the tab is open. False when another tab has it. */
@@ -10,6 +12,7 @@ const hold = id => new Promise(answer => navigator.locks.request(`${base} draft 
   answer(lock !== null)
   return lock && new Promise(() => {})
 }))
+const LONGEST = 600_000  // letters. A longer page opens as plain text, which stays quick.
 let editing = false
 
 async function ask(url, options) {
@@ -24,18 +27,87 @@ async function ask(url, options) {
   return data
 }
 
+const loading = {}
+/** Loads one of the reader's own scripts, once. */
+const load = name => (loading[name] ??= new Promise((done, fail) => {
+  document.head.append(el('script', { src: '/' + name, nonce, onload: done, onerror: () => {
+    delete loading[name]
+    fail(new Error('The editor couldn\u2019t load. Is a Claude Code session open in this folder?'))
+  } }))
+}))
+
+// ---- The same words in two places: the page, and the text it is drawn from ----
+/** Where the letter under a point is, or null. */
+function caretAt(x, y) {
+  const p = document.caretPositionFromPoint?.(x, y), r = p ? null : document.caretRangeFromPoint?.(x, y)
+  const node = p?.offsetNode ?? r?.startContainer
+  return node ? { node, offset: p?.offset ?? r.startOffset } : null
+}
+/** Only the letters and digits of a text, which markdown leaves alone, and where each one is. */
+function lettersOf(text) {
+  const at = []
+  for (const m of text.matchAll(/[\p{L}\p{N}]/gu)) for (let i = 0; i < m[0].length; i++) at.push(m.index + i)
+  return { at, text: at.map(i => text[i]).join('') }
+}
+/** Where the words around `at` in `shown` are in `source`: of several places, the one nearest `part` of the way through. Null when they aren't there. */
+function spot(shown, at, source, part) {
+  const a = lettersOf(shown), b = lettersOf(source), after = a.at.findIndex(i => i >= at), k = after < 0 ? a.at.length : after
+  // The words that follow say it best. An address in between hides them, so then the ones before.
+  const sizes = [64, 32, 16, 8], tries = [...sizes.map(n => [k, n]), ...sizes.flatMap(n => [[k - (n >> 1), n], [k - n, n]]), [k, 4], [k - 4, 4]]
+  for (const [start, size] of tries) {
+    if (start < 0 || start + size > a.at.length) continue
+    const words = a.text.slice(start, start + size), guess = part * b.at.length
+    let best = -1
+    for (let i = b.text.indexOf(words); i >= 0; i = b.text.indexOf(words, i + 1)) if (best < 0 || Math.abs(i - guess) < Math.abs(best - guess)) best = i
+    if (best < 0) continue
+    if (k - start < size) return b.at[best + k - start]
+    const next = k < a.at.length ? b.text.slice(best + size, best + size + 400).indexOf(a.text.slice(k, k + 4)) : -1
+    return next < 0 ? b.at[best + size - 1] + 1 : b.at[best + size + next]
+  }
+  return null
+}
+const TOP = 48  // the bar covers what is above
+/** The first words on screen in `root`: { text, at } says which, `part` how far through they are, and `y` how far down the window. */
+function wordsOnScreen(root) {
+  const { nodes, text } = textMap(root), starts = new Map(nodes.map(([start, node]) => [node, start]))
+  const picked = getSelection(), found = (node, offset) => {
+    if (!starts.has(node) || offset >= node.length) return null
+    const r = new Range()
+    r.setStart(node, offset)
+    r.setEnd(node, offset + 1)
+    const y = r.getBoundingClientRect().top, at = starts.get(node) + offset
+    return y >= TOP && y < innerHeight - 40 ? { text, at, part: at / text.length, y } : null
+  }
+  if (!picked.isCollapsed) {  // someone who selected a word wants to change that one
+    const r = picked.getRangeAt(0), got = found(r.startContainer, r.startOffset)
+    if (got) return got
+  }
+  const x = root.getBoundingClientRect().left + parseFloat(getComputedStyle(root).paddingLeft) + 1
+  // Plain text first: what is drawn as a piece only lines up as a whole.
+  for (const skip of ['pre, table, .callout, .formula, math, details', 'math']) {
+    for (let y = TOP; y < innerHeight - 40; y += 6) {
+      for (const dx of [0, 45, 90]) {
+        const c = caretAt(x + dx, y)
+        if (c?.node.nodeType !== 3 || c.node.parentElement.closest(skip + ', main > h1:not([id])')) continue
+        const got = found(c.node, c.offset)
+        if (got) return got
+      }
+    }
+  }
+  return null
+}
+
 async function startEditing() {
   if (editing || !editButton || isWriting()) return
   editing = true
   editButton.disabled = true
   let opened, draft, isElsewhere = false
   try {
-    opened = await ask('/_source' + pathUrl(here))
+    [opened] = await Promise.all([ask('/_source' + pathUrl(here)), load('_codemirror.js').then(() => load('_typing.js'))])
   } catch (err) {
     editing = false
     editButton.disabled = false
-    editButton.parentElement.querySelector('.note')?.remove()
-    editButton.after(el('span', { className: 'note', role: 'alert', textContent: ' ' + err.message }))
+    remark(err.message)
     return
   }
   for (const d of drafts().filter(d => d.path === here)) {
@@ -46,31 +118,51 @@ async function startEditing() {
   if (!draft) await hold(id)
   hideCard()
   closeWriter()
-  const page = document.querySelector('main')
-  const was = { y: scrollY, part: scrollY / Math.max(1, document.body.scrollHeight - innerHeight) }
   // `file` is the text in the file as we know it, and `version` says which one that is.
   let file = opened.text, version = opened.version, busy = false
-  const area = el('textarea', { spellcheck: true, value: opened.text, ariaLabel: 'The page\u2019s text. Shift+Tab leaves this box.' })
-  const note = el('div', { className: 'note', role: 'status' })
-  const save = el('button', { className: 'main', textContent: 'Save', title: keys('S'), onclick: () => put() })
-  const box = el('div', { id: 'editor' },
-    el('div', { className: 'top' }, el('span', { className: 'path', textContent: here }), save,
-      el('button', { textContent: 'Close', onclick: () => leave() })),
-    note, area)
+  const isDraft = draft && draft.text !== opened.text, text = isDraft ? draft.text : opened.text
+  const note = el('div', { className: 'note', role: 'status' }), panel = el('div')
+  const save = el('button', { textContent: 'Save', title: keys('S'), onclick: () => put() })
+  const kind = el('button', { onclick: async () => { kind.disabled = true; await area.toggle(); kind.disabled = false; saved('plain', area.isPlain); drawKind() } })
+  const drawKind = () => {
+    kind.textContent = area.isPlain ? 'Show as a page' : 'Plain text'
+    kind.title = area.isPlain ? 'Edit the page as it looks' : 'Edit the file\u2019s text as it is written'
+    document.body.classList.toggle('plain', area.isPlain)
+  }
+  // The page's name and the title above its text stay where they are, and so do the links under it.
+  const title = article.querySelector(':scope > h1:not([id])'), box = el('div', { id: 'editor' })
+  const area = await openTyping({
+    text, panel, isPlain: !!saved('plain') || text.length > LONGEST, changed: () => { if (canGo) mention(''); keepDraft() },
+    above: parseFloat(getComputedStyle(title ?? article.querySelector('.path')).marginBottom) || 0,
+    draw: asked => ask('/_draw' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(asked) }),
+  })
+  box.append(area.dom)
+  const tools = el('div', { id: 'tools' }, el('div', {}, kind, el('button', { textContent: 'Close', title: keys('E'), onclick: () => leave() }), save), note, panel)
   const isChanged = () => area.value !== file
   // A message that can be missed goes when the person types again. The others wait to be settled.
-  let canGo = true
-  const say = (text, ...buttons) => { canGo = false; note.replaceChildren(text, ...buttons) }
+  let canGo = true, fading
+  const say = (text, ...buttons) => {
+    canGo = false
+    clearTimeout(fading)
+    note.classList.remove('gone')
+    note.replaceChildren(text, ...buttons)
+  }
   const mention = (text, ...buttons) => { say(text, ...buttons); canGo = true }
-  const button = (textContent, onclick) => el('button', { textContent, onclick })
+  const button = (textContent, onclick, className = '') => el('button', { textContent, onclick, className })
   const forget = () => forgetDraft(id)
+  /** Save stands out only while there is something to save. */
+  const drawSave = () => save.classList.toggle('main', isChanged())
   const keepDraft = () => {
+    drawSave()
     if (!isChanged()) forget()
     else if (saved('draft ' + id, { path: here, text: area.value, version }) === null) mention('This browser can\u2019t keep a copy of what you type, so save before you leave this page.')
   }
   const done = () => {
     removeEventListener('beforeunload', warn)
-    saved('scroll', { here, y: was.y })
+    const at = wordsOnScreen(area.dom)
+    // Near the words, since a long page has more of them.
+    if (at) saved('scroll', { here, y: at.y, text: at.text.slice(Math.max(0, at.at - 150), at.at + 150), at: Math.min(150, at.at), part: area.top / Math.max(1, area.value.length) })
+    else saved('scroll', { here, scroll: scrollY })
     history.scrollRestoration = 'manual'  // or the browser puts the page back at its top
     location.reload()
   }
@@ -78,14 +170,18 @@ async function startEditing() {
   function leave() {
     if (busy) return
     if (!isChanged()) return throwAway()
-    mention('You have unsaved changes. ', button('Save and close', async () => { if (await put()) done() }), button('Throw them away', throwAway), button('Keep editing', () => { say(''); area.focus() }))
+    mention('You have unsaved changes. ', button('Save and close', async () => { await put(); if (!isChanged()) done() }), button('Keep editing', () => { say(''); area.focus() }), button('Throw them away', throwAway, 'risky'))
   }
   function warn(e) {
     if (isChanged()) e.preventDefault()
   }
+  const unlock = () => {
+    busy = save.disabled = area.readOnly = false
+    area.focus()  // the button that was pressed has lost it
+  }
   async function put() {
     if (busy) return
-    if (!isChanged()) return mention('Nothing to save.')
+    if (!isChanged()) { area.focus(); return mention('Nothing to save.') }
     busy = save.disabled = area.readOnly = true
     say('Saving\u2026')
     try {
@@ -95,13 +191,13 @@ async function startEditing() {
       })
       file = sent
       version = now.version
-      busy = save.disabled = area.readOnly = false
-      forget()
+      unlock()
+      keepDraft()
       theirs.remove()
       mention('Saved.')
-      return true
+      fading = setTimeout(() => note.classList.add('gone'), 2000)
     } catch (err) {
-      busy = save.disabled = area.readOnly = false
+      unlock()
       if (err.status === 409) clash()
       else say(`Not saved. ${err.message} Your text is still here. `, copyMine())
     }
@@ -111,33 +207,50 @@ async function startEditing() {
     return b
   }
   /** The file changed on disk, maybe by Claude. Nothing is lost until the person picks. */
-  const theirs = el('textarea', { readOnly: true, className: 'theirs', ariaLabel: 'The file as it is now' })
+  const theirs = el('pre', { className: 'theirs', tabIndex: 0, role: 'region', ariaLabel: 'The file as it is now' })
+  /** Shows the file, with the lines that aren't in the box marked. */
+  function compare(text) {
+    const mine = new Set(area.value.split('\n'))
+    theirs.replaceChildren(...text.split('\n').map(line => el(mine.has(line) ? 'span' : 'mark', { textContent: line + '\n' })))
+    note.after(theirs)
+    theirs.scrollTop = (theirs.querySelector('mark')?.offsetTop ?? 0) - 40
+  }
   function clash(why = 'Not saved: this file changed after you opened it.') {
-    say(why + ' Your text is still here. ',
-      button('Show the file as it is now', async () => {
-        try { theirs.value = (await ask('/_source' + pathUrl(here))).text } catch (err) { return say(`${err.message} `, copyMine()) }
-        note.after(theirs)
-      }), copyMine(),
-      button('Replace it with mine', async () => {
-        try {
-          const now = await ask('/_source' + pathUrl(here))
-          file = now.text
-          version = now.version
-        } catch (err) { return say(`Not saved. ${err.message} `, copyMine()) }
-        put()
-      }))
+    theirs.remove()
+    /** Takes the file as it is now for the one the box began from, and goes on. */
+    const onto = next => async () => {
+      let now
+      try { now = await ask('/_source' + pathUrl(here)) } catch (err) { return say(`${err.message} Your text is still here. `, copyMine()) }
+      file = now.text
+      version = now.version
+      theirs.remove()
+      next()
+    }
+    const show = button('Show the file as it is now', async () => {
+      if (theirs.isConnected) theirs.remove()
+      else try { compare((await ask('/_source' + pathUrl(here))).text) } catch (err) { return say(`${err.message} `, copyMine()) }
+      show.textContent = theirs.isConnected ? 'Hide the file' : 'Show the file as it is now'
+    })
+    say(why + ' Your text is still here. ', show, copyMine(),
+      button('Use the file\u2019s version', onto(() => {
+        area.replace(file)
+        keepDraft()
+        mention(`This is the file\u2019s version. ${keys('Z')} brings yours back, and saving then replaces the file\u2019s.`)
+        area.focus()
+      })),
+      button('Save mine over it', onto(put)))
   }
 
+  // Where the person is, right before the page changes over.
+  const y = scrollY, words = wordsOnScreen(article)
+  closeHint()
   document.body.classList.add('editing')
-  page.replaceChildren(box)
+  for (const e of [...article.childNodes]) if (e !== title && !(e.matches?.('.path, .back'))) e.remove()
+  article.querySelector(':scope > .path').after(...(title ? [title] : []), box)
+  document.body.append(tools)
+  drawKind()
+  drawSave()
   addEventListener('beforeunload', warn)
-  area.oninput = () => { if (canGo) mention(''); keepDraft() }
-  area.onkeydown = e => {
-    if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault()
-      document.execCommand('insertText', false, '\t')
-    }
-  }
   // Called when the file may have changed under the editor. Speaks up once for each change.
   let told = opened.version
   async function look() {
@@ -147,37 +260,36 @@ async function startEditing() {
     if (busy || version !== known || now.version === version || now.version === told) return
     told = now.version
     if (isChanged()) return clash('This file changed while you were editing.')
-    const at = [area.selectionStart, area.selectionEnd, area.scrollTop]
-    area.value = file = now.text
+    file = now.text  // first, or the new text would be taken for typing
     version = now.version
-    area.setSelectionRange(at[0], at[1])
-    area.scrollTop = at[2]
+    area.value = file
     mention('This file changed, so this is its new text.')
   }
   editing = { put, leave, look }
-  if (draft && draft.text !== opened.text) {
-    area.value = draft.text
+  if (isDraft) {
     // Saving checks against the version the draft began from, so a file that changed since is noticed.
     version = draft.version
-    if (version === opened.version) say('These are your unsaved changes from before. ', button('Throw them away', throwAway))
+    if (version === opened.version) say('These are your unsaved changes from before. ', button('Throw them away', throwAway, 'risky'))
     else clash('This file changed after you began these edits.')
   } else {
     forget()
     if (isElsewhere) mention('This page has unsaved changes in another tab too.')
   }
-  scrollTo(0, 0)
-  area.focus({ preventScroll: true })
-  // Start at the text that was on screen, so that what is typed goes where the person is looking.
-  const top = opened.text.match(/^---\n[^]*?\n---[ \t]*\n+/)?.[0].length ?? 0
-  const at = was.y < 50 ? top : area.value.indexOf('\n', was.part * area.value.length) + 1
-  area.setSelectionRange(at, at)
-  area.scrollTop = was.y < 50 ? 0 : was.part * (area.scrollHeight - area.clientHeight)
+  // Start at the words that were on screen, and keep them where they were, so that what is typed goes where the person is looking.
+  const top = text.match(/^---\n[^]*?\n---[ \t]*\n+/)?.[0].length ?? 0
+  const at = words && spot(words.text, words.at, text, words.part)
+  area.cursor = at ?? (y < 50 ? top : text.indexOf('\n', y / Math.max(1, document.body.scrollHeight) * text.length) + 1)
+  if (at !== null && y > 0) area.pin(at, words.y)
+  area.focus()
 }
 
 if (editButton) {
   editButton.onclick = startEditing
   editButton.title = `Edit this page (${keys('E')})`
-  if (drafts().some(d => d.path === here)) editButton.textContent = 'Edit (unsaved changes)'
+  if (drafts().some(d => d.path === here)) {
+    editButton.append(el('span', { textContent: ' (unsaved changes)' }))
+    editButton.title += '. It has unsaved changes.'
+  }
 }
 document.addEventListener('keydown', e => {
   if (!isCmd(e) || e.shiftKey || !editButton || finder) return
@@ -188,7 +300,16 @@ document.addEventListener('keydown', e => {
 const before = saved('scroll')
 if (before) {
   try { localStorage.removeItem(base + ' scroll') } catch {}
-  if (before.here === here) scrollTo(0, before.y)
+  if (before.here === here) {
+    const map = textMap(), at = before.text ? spot(before.text, before.at, map.text, before.part) : null
+    const i = at === null ? -1 : map.nodes.findLastIndex(([start]) => start <= at)
+    if (i < 0) scrollTo(0, before.scroll ?? before.part * document.body.scrollHeight)
+    else {
+      const r = new Range()
+      r.setStart(map.nodes[i][1], at - map.nodes[i][0])
+      scrollBy(0, r.getBoundingClientRect().top - before.y)
+    }
+  }
   addEventListener('load', () => setTimeout(() => { history.scrollRestoration = 'auto' }))
 }
 

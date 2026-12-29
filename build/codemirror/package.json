@@ -1,0 +1,20 @@
+{
+  "private": true,
+  "description": "Only for rebuilding ../../server/codemirror/codemirror.js. The plugin doesn't use this folder.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild entry.js --bundle --minify --format=iife --global-name=CM --target=safari16.4,chrome111 --legal-comments=none --charset=utf8 --outfile=../../server/codemirror/codemirror.js"
+  },
+  "devDependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@lezer/common": "1.5.7",
+    "@lezer/highlight": "1.2.5",
+    "@lezer/markdown": "1.8.3",
+    "esbuild": "0.28.2"
+  }
+}

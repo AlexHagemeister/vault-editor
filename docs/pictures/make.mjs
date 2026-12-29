@@ -37,6 +37,12 @@ for (const scheme of ['light', 'dark']) {
   await p.waitForTimeout(900)
   const hover = await shot('hover')
 
+  await go(wiki)
+  await p.keyboard.press('Meta+e')
+  await p.click('#editor :text("beat one long one")')
+  await p.waitForTimeout(400)
+  const edit = await shot('edit')
+
   await go(plan)
   const file = path.join(root, plan), was = fs.readFileSync(file, 'utf8')
   fs.writeFileSync(file, was.replace('- [ ] Send a test', '- [x] Send a test'))
@@ -66,7 +72,7 @@ for (const scheme of ['light', 'dark']) {
   const raw = escape(fs.readFileSync(path.join(root, wiki), 'utf8'))
   await make('before-after', 1200, 720, `<div class="card" style="left:56px;top:88px;width:520px;height:700px"><pre>${raw}</pre></div>
     <div class="card" style="left:500px;top:44px;width:${SIZE.width + 84}px">${picture(page)}</div>`)
-  for (const [name, from] of [['hover', hover], ['live', live], ['comments', comments]])
+  for (const [name, from] of [['hover', hover], ['live', live], ['edit', edit], ['comments', comments]])
     await make(name, 640, 680, `<div class="card" style="left:40px;${name === 'comments' ? 'bottom' : 'top'}:36px;width:560px">${picture(from)}</div>`)
 }
 await b.close()

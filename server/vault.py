@@ -5,7 +5,7 @@ Only markdown, pictures and PDFs count, and nothing in hidden folders except .cl
 import hashlib, html, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
 
-from render import IMAGES, anchor, excerpt, to_html
+from render import IMAGES, anchor, drawer, excerpt, named_links, piece
 
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
 PAGES = ('.md', '.markdown')
@@ -362,10 +362,20 @@ class Folder:
         Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
         and `shared` holds how many more may be drawn, so pages that embed each other come to an end, and the ones drawn already.
         """
-        above, shared = above + (rel,), shared or {'left': MOST_EMBEDS, 'room': MOST_EMBEDDED, 'files': {}}
+        above, shared = above + (rel,), shared or self.fresh()
         shared['files'][rel] = self.state(rel)
         props, text = properties(read(self.full(rel)))
+        body = self.drawer(rel, above, shared)(text)
+        if len(above) == 1:
+            self.inside[rel] = shared['files']
+        return title_of(props, text, rel), props, body
 
+    @staticmethod
+    def fresh():
+        return {'left': MOST_EMBEDS, 'room': MOST_EMBEDDED, 'files': {}}
+
+    def drawer(self, rel, above, shared):
+        """What turns markdown on the page `rel` into HTML, with its links and embedded pages. See `render`."""
         def find(target, is_wiki):
             to = self.resolve(target, rel, is_wiki)
             return (to, self.url(to)) if to else None
@@ -384,10 +394,31 @@ class Folder:
                 return None
             shared['room'] -= len(part)
             return part
-        body = to_html(text, find, embed)
-        if len(above) == 1:
-            self.inside[rel] = shared['files']
-        return title_of(props, text, rel), props, body
+        return drawer(find, embed)
+
+    def pieces(self, rel, asked):
+        """Parts of a page being edited, as HTML, for the editor to show in place of their markdown: {"pieces": [{"text",
+        "before"}], "links", "notes"}, as `piece` in render.py takes them."""
+        try:
+            links, notes = asked['links'], asked['notes']
+            some = [(p['text'], p['before']) for p in asked['pieces']]
+            if not (isinstance(links, str) and isinstance(notes, list) and all(n is None or isinstance(n, str) for n in notes)
+                    and all(isinstance(t, str) and type(n) is int and n >= 0 for t, n in some)):
+                raise TypeError
+        except (KeyError, TypeError):
+            raise Refused(400, 'Those weren\u2019t parts of a page.')
+        draw = self.drawer(rel, (rel,), self.fresh())
+        try:
+            links = named_links(draw, links)
+        except Exception:  # then the parts show without them
+            links = {}
+
+        def one(text, before):
+            try:
+                return piece(draw, text, links, notes, before)
+            except Exception:  # one part that can't be drawn stays as it is written, and the others show
+                return None
+        return [one(*p) for p in some]
 
     def search(self, query, limit=30):
         """Pages whose text holds every word of the query, the likeliest first."""

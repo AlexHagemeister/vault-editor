@@ -2,6 +2,7 @@
 (both kinds), callouts, formulas, embedded pages, tables, task lists. Extends the
 copy of mistune beside this file."""
 import html, os, re, sys
+from collections import Counter
 from html.parser import HTMLParser
 from urllib.parse import unquote
 
@@ -9,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mistune  # noqa: E402
 from formula import to_mathml  # noqa: E402
 from mistune.plugins import table  # noqa: E402
-from mistune.util import striptags  # noqa: E402
+from mistune.util import striptags, unikey  # noqa: E402
 
 IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg')
 # HTML a page may use. Any other tag is dropped, or shown as text when HTML has no such tag.
@@ -287,18 +288,21 @@ def _formula(r, text, box):
 
 def elements(body, start=0):
     """Where each whole element of some HTML starts and ends, without the ones inside others."""
-    depth = 0
+    inside, count = [], Counter()  # the elements that are open here
     for tag in re.compile(r'<(/?)([a-z][a-z0-9]*)\b[^>]*>').finditer(body, start):
         if tag[2] in ('br', 'hr', 'img', 'input', 'col', 'wbr'):
             continue
-        if tag[1]:
-            depth = max(0, depth - 1)
-        else:
-            if depth == 0:
+        if not tag[1]:
+            if not inside:
                 start = tag.start()
-            depth += 1
-        if depth == 0:
-            yield start, tag.end()
+            inside.append(tag[2])
+            count[tag[2]] += 1
+        elif count[tag[2]]:  # or it closes nothing
+            while inside[-1] != tag[2]:
+                count[inside.pop()] -= 1
+            count[inside.pop()] -= 1
+            if not inside:
+                yield start, tag.end()
 
 
 def excerpt(body, at=''):
@@ -319,7 +323,8 @@ def excerpt(body, at=''):
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
 
 
-def to_html(text, find, embed=None):
+def drawer(find, embed=None):
+    """What turns markdown into HTML: a function of the text, and of the `env` mistune keeps notes and named links in."""
     page = Page(find, embed)
     md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian])
     page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
@@ -327,4 +332,25 @@ def to_html(text, find, embed=None):
     page.register('footnote_ref', _ref)
     page.register('footnote_item', _item)
     page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')
-    return md(text)
+
+    def draw(text, env=None):
+        state = md.block.state_cls()
+        state.env.update(env or {})
+        return md.parse(text, state)[0]
+    return draw
+
+
+def named_links(draw, text):
+    """The named links in some markdown, [name]: address, as `piece` takes them."""
+    env = {'ref_links': {}}
+    draw(text, env)
+    return env['ref_links']
+
+
+def piece(draw, text, links=None, notes=(), before=0):
+    """Part of a page as the whole page would show it, for the editor. `links` are the page's named links, from `named_links`.
+    `notes` are the names of its footnotes in the order they are numbered, and `before` how many of them come before this part."""
+    names = [f'\0{i}' if n is None else unikey(n) for i, n in enumerate(notes)]
+    earlier = names[:before]
+    env = {'ref_links': dict(links or {}), 'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
+    return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(text, env).split('<section id="footnotes"')[0])
