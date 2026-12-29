@@ -68,6 +68,6 @@ claude plugin test .             # the chat side
 python3 tests/test_reader.py     # the reader
 ```
 
-What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Three libraries are copied in. [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw; both are trimmed. [CodeMirror](https://codemirror.net) (MIT) is the box you type in, as one file that `build/codemirror` can make again.
+What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Three libraries and a few icons are copied in. [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw; both are trimmed. [CodeMirror](https://codemirror.net) (MIT) is the box you type in, as one file that `build/codemirror` can make again. The icons are from [Lucide](https://lucide.dev) (ISC).
 
 MIT license. Made by [Alex Hagemeister](https://alexhagemeister.dev).

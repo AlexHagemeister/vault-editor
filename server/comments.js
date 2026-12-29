@@ -120,6 +120,8 @@ const place = (box, at) => {
   const below = at.bottom + 8 + box.offsetHeight < innerHeight
   box.style.top = Math.max(8, below ? at.bottom + 8 : at.top - box.offsetHeight - 8) + scrollY + 'px'
 }
+const pageButton = document.getElementById('comment')
+if (pageButton) pageButton.onclick = () => write(null)
 const closeHint = () => { hint?.remove(); hint = null }
 const WRITING = `${base} writing ${here}`  // the half-written comment of this page, until it is saved or cancelled
 const closeWriter = () => { writer?.remove(); writer = null }
@@ -170,7 +172,7 @@ function write(pick, old, typed, id = Date.now() + '-' + Math.random().toString(
     el('button', { textContent: 'Save', title: 'Cmd+Enter', onclick: save }),
     el('button', { textContent: 'Cancel', onclick: endWriting })), problem)
   document.body.append(writer)
-  place(writer, pick?.box ?? { left: innerWidth, top: innerHeight, bottom: innerHeight })
+  place(writer, pick?.box ?? (old ? null : pageButton?.getBoundingClientRect()) ?? { left: innerWidth, top: innerHeight, bottom: innerHeight })
   area.onkeydown = e => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save() }
     if (e.key === 'Escape') { e.stopPropagation(); if (!isWriting()) endWriting() }
@@ -179,7 +181,7 @@ function write(pick, old, typed, id = Date.now() + '-' + Math.random().toString(
   area.setSelectionRange(area.value.length, area.value.length)
 }
 document.addEventListener('mouseup', e => {
-  if (e.target.closest?.('#write, #tray, #hint, #bar, #side, #find')) return
+  if (e.target.closest?.('#write, #tray, #hint, #bar, #actions, #side, #find')) return
   // The selection settles after the mouse comes up.
   setTimeout(() => {
     closeHint()
@@ -226,7 +228,6 @@ function drawTray() {
   }
   if (trouble) buttons.push(el('p', { className: 'path', role: 'alert', textContent: trouble }))
   if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => act({ put: undo }) }))
-  if (here) buttons.push(el('button', { textContent: list.length ? '+' : 'Comment on this page', title: 'Comment on the whole page', onclick: () => write(null) }))
   const map = here ? textMap() : null
   const rows = !isOpen ? [] : [...open, ...answered].map(c => {
     const gone = c.raw && c.path === here && !rangeOf(c, map)

@@ -104,6 +104,15 @@ document.addEventListener('keydown', e => {
 })
 document.addEventListener('keyup', e => { if (/^(Meta|Control)$/.test(e.key) && document.getElementById('editor')) hideCard() })
 
+// ---- A few words under the buttons at the top right ----
+let quiet
+/** Says it until something else is said, or for `ms`. */
+function remark(text, ms) {
+  clearTimeout(quiet)
+  document.querySelector('#actions .note').textContent = text
+  if (ms) quiet = setTimeout(() => remark(''), ms)
+}
+
 // ---- The files, asked for once, when something first needs them ----
 let listing
 const files = () => (listing ??= get('/_files').catch(err => { listing = undefined; throw err }))
@@ -169,7 +178,7 @@ function openOutline() {
 }
 document.addEventListener('mousedown', e => { if (!e.target.closest('#outline, #contents')) closeOutline() })
 document.body.append(side, el('div', { id: 'bar' },
-  el('button', { textContent: '\u2630', title: `Folders (${keys('\\')})`, onclick: () => setSide(!document.body.classList.contains('side')) }),
+  el('button', { id: 'folders', className: 'icon', ariaLabel: 'Folders', title: `Folders (${keys('\\')})`, onclick: () => setSide(!document.body.classList.contains('side')) }),
   el('button', { textContent: 'Find', title: `Find a page (${keys('O')})`, onclick: () => openFinder() }),
   el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' }),
   el('button', { id: 'contents', textContent: 'Contents', title: 'Headings on this page', hidden: headings().length < 3, onclick: () => (outline ? closeOutline() : openOutline()) })))
@@ -239,11 +248,14 @@ function openFinder() {
   const draw = async () => {
     const mine = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean)
     clearTimeout(timer)
-    if (!words.length) return out.replaceChildren()
     let names
-    try { names = byName(await files(), words) } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
+    try {
+      const all = await files()
+      names = words.length ? byName(all, words)
+        : all.filter(([path]) => path !== here).sort((a, b) => b[2] - a[2]).slice(0, 8).map(([path, title]) => ({ path, title }))
+    } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
     if (mine !== asked) return
-    out.replaceChildren(...(names.length ? [head('Names'), ...names.map(x => row(x, words))] : []))
+    out.replaceChildren(...(names.length ? [head(words.length ? 'Names' : 'Recently changed'), ...names.map(x => row(x, words))] : []))
     on = 0
     light(0)
     if (words.join('').length < 3) return
@@ -257,6 +269,7 @@ function openFinder() {
     }, 150)
   }
   input.oninput = draw
+  draw()
   input.onkeydown = e => {
     if (e.key === 'ArrowDown') light(on + 1)
     else if (e.key === 'ArrowUp') light(on - 1)

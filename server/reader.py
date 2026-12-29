@@ -34,6 +34,7 @@ SELF = os.path.abspath(__file__)
 # The reader's own files that a page may load. codemirror.js and typing.js are only asked for when someone edits.
 OWN = {'_' + n: n for n in ('style.css', 'reader.js', 'comments.js', 'editor.js', 'live.js', 'typing.js')}
 OWN['_codemirror.js'] = 'codemirror/codemirror.js'
+OWN['_icons.svg'] = 'icons/icons.svg'
 
 
 # ---- The folders that were opened: a small file, so that no web request can add one ----
@@ -118,7 +119,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         nonce = secrets.token_hex(12)
         try:
             if path in OWN:
-                return self.answer(read(os.path.join(HERE, OWN[path])), 'text/css' if path.endswith('css') else 'text/javascript')
+                return self.answer(read(os.path.join(HERE, OWN[path])), {'css': 'text/css', 'svg': 'image/svg+xml'}.get(path.rpartition('.')[2], 'text/javascript'))
             if path == '':
                 rows = ''.join(f'<li><a class=pg href="/{U.quote(n)}/">{html.escape(os.path.basename(f["root"]))}</a><span class=path>{html.escape(f["root"])}</span></li>'
                                for n, f in sorted(listed().items(), key=lambda x: -x[1]['at']))
@@ -132,7 +133,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if rest == '_health':
                 return self.json({'root': here.root})
             if rest == '_files':
-                return self.json([[rel, d.title] for rel, d in sorted(here.docs().items())])
+                return self.json([[rel, d.title, d.stamp] for rel, d in sorted(here.docs().items())])
             if rest == '_search':
                 return self.json(here.search(U.parse_qs(asked.query).get('q', [''])[0][:200]))
             if rest == '_find':
