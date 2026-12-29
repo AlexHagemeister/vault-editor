@@ -107,24 +107,41 @@ document.addEventListener('keyup', e => { if (/^(Meta|Control)$/.test(e.key) && 
 // ---- Tabs, and what is folded away ----
 const namesOf = set => [...set.querySelectorAll(':scope > .names > button')]
 const keyOf = set => namesOf(set).map(b => b.dataset.sync).join('\n')
-const chosen = new Map()  // the tab last opened, by the names of all in its set
-function showTab(set, sync) {
-  const names = namesOf(set), n = names.findIndex(b => b.dataset.sync === sync)
-  if (n < 0) return
-  chosen.set(keyOf(set), sync)
-  names.forEach((b, i) => b.setAttribute('aria-selected', i === n))
+const chosen = new Map()  // which tab was last opened, by the names of all in its set
+/** Shows the tab at place `n` of a set. */
+function showTab(set, n) {
+  const names = namesOf(set)
+  chosen.set(keyOf(set), n)
+  names.forEach((b, i) => { b.setAttribute('aria-selected', i === n); b.tabIndex = i === n ? 0 : -1 })
   // Not simply hidden: the browser's own search finds words in there, and says so before it goes to them (`beforematch`).
   set.querySelectorAll(':scope > .tab').forEach((tab, i) => (i === n ? tab.removeAttribute('hidden') : tab.setAttribute('hidden', 'until-found')))
 }
 /** Opens a tab, and those of the same name in other sets. What was clicked stays where it is. */
 function openTab(button) {
-  const y = button.getBoundingClientRect().top
-  for (const set of document.querySelectorAll('.tabs')) if (set !== button.closest('.tabs')) showTab(set, button.dataset.sync)
-  showTab(button.closest('.tabs'), button.dataset.sync)
+  const y = button.getBoundingClientRect().top, isIt = b => b.dataset.sync === button.dataset.sync
+  for (const set of document.querySelectorAll('.tabs')) {
+    // A set around this one stays as it is, or it could close over it.
+    const names = set.contains(button) ? [] : namesOf(set)
+    if (names.some(isIt) && !names.some(b => isIt(b) && b.ariaSelected === 'true')) showTab(set, names.findIndex(isIt))
+  }
+  const own = button.closest('.tabs')
+  showTab(own, namesOf(own).indexOf(button))  // by its place, since two tabs may have the same name
   scrollBy(0, button.getBoundingClientRect().top - y)
 }
-/** Opens again what was open in tabs that were drawn anew. */
-const restoreTabs = root => { for (const set of root.querySelectorAll('.tabs')) if (chosen.has(keyOf(set))) showTab(set, chosen.get(keyOf(set))) }
+let tabCount = 0
+/** Gets tabs that were just drawn ready: says which name is for which, lets the Tab key stop once in a set, and opens again what was open. */
+function restoreTabs(root) {
+  for (const set of root.querySelectorAll('.tabs')) {
+    const names = namesOf(set), tabs = set.querySelectorAll(':scope > .tab')
+    names.forEach((b, i) => {
+      tabs[i].id ||= `tab-${++tabCount}`
+      b.setAttribute('aria-controls', tabs[i].id)
+      b.tabIndex = b.ariaSelected === 'true' ? 0 : -1
+    })
+    if (chosen.has(keyOf(set))) showTab(set, chosen.get(keyOf(set)))
+  }
+}
+restoreTabs(document)
 const buttonOf = tab => namesOf(tab.parentElement)[[...tab.parentElement.querySelectorAll(':scope > .tab')].indexOf(tab)]
 /** The closed box or tab that hides something, the outermost one, or null. */
 function hiddenBy(e) {
@@ -135,18 +152,24 @@ function hiddenBy(e) {
   return found
 }
 function reveal(e) {
-  for (let box; (box = hiddenBy(e));) box.matches('.tab') && buttonOf(box) ? openTab(buttonOf(box)) : box.matches('details') ? box.open = true : box.removeAttribute('hidden')
+  // One that stays closed ends it.
+  for (let box, last; (box = hiddenBy(e)) && box !== last; last = box) box.matches('.tab') && buttonOf(box) ? openTab(buttonOf(box)) : box.matches('details') ? box.open = true : box.removeAttribute('hidden')
 }
 document.addEventListener('click', e => { const b = e.target.closest('.names > button'); if (b) openTab(b) })
 document.addEventListener('beforematch', e => { if (e.target.matches('.tab')) openTab(buttonOf(e.target)) })
 document.addEventListener('keydown', e => {
-  const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key], b = step && e.target.matches('.names > button') && e.target
-  const next = b && (step < 0 ? b.previousElementSibling : b.nextElementSibling)
-  if (next) { e.preventDefault(); openTab(next); next.focus() }
+  if (!e.target.matches('.names > button') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  const names = namesOf(e.target.closest('.tabs')), n = names.indexOf(e.target)
+  const to = { ArrowLeft: n - 1, ArrowRight: (n + 1) % names.length, Home: 0, End: -1 }[e.key]
+  if (to === undefined) return
+  e.preventDefault()
+  openTab(names.at(to))
+  names.at(to).focus()
 })
 // A link to something in a closed tab or box opens it.
 function goToHash() {
-  const e = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+  let e
+  try { e = document.getElementById(decodeURIComponent(location.hash.slice(1))) } catch { return }  // like #%zz, which can't be read
   if (e && hiddenBy(e)) { reveal(e); e.scrollIntoView() }
 }
 addEventListener('hashchange', goToHash)

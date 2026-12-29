@@ -119,6 +119,12 @@ figcaption > p:last-child { margin-bottom: 0; }
 .names button:focus-visible { outline-offset: -2px; }
 .tab:not([hidden]) { display: flow-root; }
 .names ~ .tab:not([hidden]) { margin-top: .8em; }
+/* On paper nothing can be opened, so every tab shows, below its name. */
+@media print {
+  .names { display: none; }
+  .tabs > .tab { display: flow-root; content-visibility: visible; margin-top: .8em; }
+  .tab::before { content: attr(aria-label); font-weight: 600; }
+}
 /* As many columns as the page asks for, or fewer when they would be too narrow to read. */
 .grid { --n: 2; display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(11rem, (100% - (var(--n) - 1) * .8rem) / var(--n))), 1fr)); }
 .grid[data-columns="1"] { --n: 1; }

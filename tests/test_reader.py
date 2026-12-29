@@ -143,6 +143,11 @@ class Pages(unittest.TestCase):
         self.assertEqual(vault.title_of('', '\n# Two *big* [[x|words]]\n', 'a/three.md'), 'Two big words')
         self.assertEqual(vault.title_of('', 'Text\n# Two', 'a/three.md'), 'three')
         self.assertEqual(vault.title_of('', '#tag', 'a/three.md'), 'three')
+        # Labels, comments and cuts hide on a page with MyST blocks, so a heading below them is what it opens with. Elsewhere they are words.
+        self.assertEqual(vault.title_of('', '% note\n+++\n\n(a)=\n# Two', 'a/three.md'), 'Two')
+        self.assertEqual(vault.title_of('', '% note\n# Two\n\n:::{note}\nx\n:::', 'a/three.md'), 'Two')
+        for text in ('% note\n# Two', '+++\nx\n+++\n# Two', '+++\n\n# Two', '% note\n# Two {ref}`a`'):
+            self.assertEqual(vault.title_of('', text, 'a/three.md'), 'three')
 
     def test_stamp(self):
         write(self.root, {'host.md': '![[guest]] and\n\n![[guest]]\n\n[[later]]', 'guest.md': 'old'})
@@ -252,7 +257,8 @@ class Pages(unittest.TestCase):
             return re.sub(r'\\.|\((?:\?P<\w+>|(?!\?))|\)', lambda m: m[0] if m[0][0] == '\\' else '', pattern)
         role = myst.ROLE.replace('(?P=ticks)', r'\2')
         lines = {name: pattern.replace(r'(?:\n|$)', '$') for name, pattern in (('TARGET', myst.TARGET), ('COMMENT', myst.COMMENT), ('CUT', myst.CUT))}
-        for name, ours in {**lines, 'ROLE': role, 'DIRECTIVE': myst.DIRECTIVE, 'SIGN': myst.SIGN.pattern, 'WIKI': render.WIKI, 'FORMULA': render.FORMULA, 'NOT_LATEX': f'^(?:{render.NOT_LATEX.pattern})', 'HIDDEN': render.HIDDEN,
+        for name, ours in {**lines, 'ROLE': role, 'DIRECTIVE': myst.DIRECTIVE, 'START': '^' + myst.START, 'ITEM': myst.ITEM, **{name: getattr(myst, name).pattern for name in ('MAYBE', 'IN_LINE', 'CODE_IN_LINE', 'UNREAD')},
+                           'WIKI': render.WIKI, 'FORMULA': render.FORMULA, 'NOT_LATEX': f'^(?:{render.NOT_LATEX.pattern})', 'HIDDEN': render.HIDDEN,
                            'NOTE_REF': footnotes.INLINE_FOOTNOTE}.items():
             theirs, = re.findall(rf'^const {name} = /(.*)/[a-z]*$', typing, re.M)
             self.assertEqual(bare(theirs), bare(ours), name)
@@ -342,7 +348,8 @@ Second.
         self.assertIn('<td>Smith, J</td>', self.body(':::{csv-table} C\n:header: a,b\n"Smith, J",2\n:::'))
         # What isn't known shows under its name, and code stays code.
         self.assertRegex(self.body(':::{zebra} Arg\n:k: v\n**x**\n:::'), r'(?s)box other">\n<p class="path">zebra <span>k: v</span></p>\n<p>Arg</p>\n<p><strong>x')
-        self.assertIn('<pre><code>a --&gt; **b**\n</code></pre>', self.body('```{mermaid}\na --> **b**\n```'))
+        self.assertRegex(self.body('(a)=\n```{mermaid}\na --> **b**\n```'), r'<pre><code[^>]*>a --&gt; \*\*b\*\*\n</code></pre>')
+        self.assertRegex(self.body('```{include} b.txt\n```'), 'include</p>\n<p>b.txt')
 
     def test_myst_within_a_line(self):
         for text, shown in {'{abbr}`HR (Heart Rate)`': '<abbr title="Heart Rate">HR</abbr>', '{math}`x^2`': '<math display="inline">', '{kbd}`Esc`': '>Esc</kbd>',
@@ -358,6 +365,27 @@ Second.
         self.assertIn('<p>% of people</p>', self.body('% of people'))
         self.assertIn('{x}<code>code</code>', self.body('a {x}`code`'))
         self.assertIn('<pre><code class="language-note">', self.body(':::{tip}\nx\n:::\n\n```note\nx\n```'))
+
+    def test_pages_that_only_look_like_myst(self):
+        """What pandoc, R Markdown and Quarto write, and MyST that is only shown as an example, leave a page as it is."""
+        after = '\n\n% of people\n+++\n\n:::note\n'
+        for text in ('``` {.python .numberLines}\nx\n```', '```{r}\nx\n```', '```{r plot, echo=FALSE}\nx\n```', '```{python}\n#| echo: false\nx\n```', '~~~{.haskell}\nx\n~~~', '```{=html}\nx\n```',
+                     '::: {.callout-note title="x"}\nx\n:::', '::: {#fig-a layout-ncol=2}\nx\n:::', '::: {layout-ncol=2}\nx\n:::', '```{mermaid}\nx\n```', '- ```{r}\n  x\n  ```',
+                     '`k_{eq}` is it, `\\vec{u}` is not', '``{ref}`x` `` and `[](#x)`', '<!--\n:::{note}\n(a)=\n-->', '%%\n(a)=\n%%', '    :::{note}\n    x', 'a\n\n\t(a)=\n\n\t{ref}`x`',
+                     '- ```\n  :::{note}\n  ```', '```\n(a)=\n```'):
+            self.assertEqual(myst.is_myst(text + after), '', text)
+            self.assertIn('% of people\n+++', self.body(text + after), text)
+        # Words alone leave those lines, and blocks hide them.
+        body = self.body('# T\n\n{kbd}`Esc` [](#t)\n\n% of people\n+++')
+        self.assertTrue('>Esc</kbd> <a href="#h-t">T</a>' in body and '% of people\n+++' in body)
+        part, = self.f.pieces('a.md', {'pieces': [{'text': '> % x\n> {kbd}`y`', 'before': 0, 'at': 0}], 'links': '', 'notes': [], 'page': '> % x\n> {kbd}`y`'})
+        self.assertTrue('% x' in part and '>y</kbd>' in part)
+        for text in ('(a)=\n# x', '- a\n\n  :::{note}\n  x\n  :::', '- a\n\n    :::{note}\n    x\n    :::', '- :::{note}\n  x', '1. (a)=', '> ```{note}\n> x\n> ```', '```{r}\nx\n```\n\n```{code-cell} python\nx\n```',
+                     '`<!--` and `%%`\n\n:::{note}\nx', '```x```\n\n:::{note}\nx', ':::{prf:theorem} T\nx', '```{prf:theorem} T\nx', '[^1]: a\n\n    :::{note}\n    x'):
+            self.assertEqual(myst.is_myst(text), 'blocks', text)
+        self.assertNotIn('of people', self.body('(a)=\nx' + after))
+        # A fence that isn't MyST is code on a page with MyST too.
+        self.assertIn('<pre><code class="language-{r}">x\n</code></pre>\n<p>y</p>', self.body('(a)=\n# T\n\n```{r}\nx\n```\ny'))
 
     def test_a_myst_page_cannot_run_load_or_reach_anything(self):
         write(self.root + '-other', {'s.md': 'hidden words', 's.png': 'x'})
@@ -388,6 +416,21 @@ Second.
         parts = self.f.pieces('a.md', {'pieces': [{'text': t, 'before': 0, 'at': i} for t, i in zip(texts, at)], 'links': '', 'notes': [], 'page': page})
         self.assertEqual([re.search(r'Figure \d', p)[0] for p in parts], ['Figure 1', 'Figure 2', 'Figure 3', 'Figure 4', 'Figure 4'])
         self.assertIn('>Top</a>', parts[4])
+        # The editor counts an emoji as two characters.
+        for before in ('\U0001F600' * 40, '\U0001F600'):
+            spot = len(before) * 2 + 2 + len(fig) + 2
+            part, = self.f.pieces('a.md', {'pieces': [{'text': fig, 'before': 0, 'at': spot}], 'links': '', 'notes': [], 'page': f'{before}\n\n{fig}\n\n{fig}\n\n{fig}'})
+            self.assertIn('Figure 2', part)
+        # The page is only gone through once, however many parts ask for a number. A figure between tabs is counted before those in them.
+        real, seen = myst.number, []
+        self.addCleanup(setattr, myst, 'number', real)
+        myst.number = lambda md, state: seen.append(len(state.src)) or real(md, state)
+        item, tabs = '- ' + fig.replace('\n', '\n  ') + '\n', '::::{tab-set}\n:::{tab-item} A\n```{figure} img/pic.png\nIn\n```\n:::\n```{figure} img/pic.png\nBetween\n```\n::::\n'
+        many = item * 30 + tabs + '\n```\n' + fig + '\n```\n' + item
+        spots = [len(item) * i for i in range(30)] + [len(item) * 30, len(many) - len(item)]
+        got = self.f.pieces('a.md', {'pieces': [{'text': many[i:i + len(item)] if i != len(item) * 30 else tabs, 'before': 0, 'at': i} for i in spots], 'links': '', 'notes': [], 'page': many})
+        self.assertEqual([re.findall(r'Figure (\d+)', p) for p in got], [[str(i + 1)] for i in range(30)] + [['31', '32'], ['33']])
+        self.assertLess(sum(seen), len(many) * 3)
         whole = self.body(page)
         for part in parts:
             self.assertIn(re.sub(' id="[^"]*"', '', part).strip(), re.sub(' id="[^"]*"', '', whole))
@@ -401,6 +444,15 @@ Second.
                      '> ' * 300 + ':::{note}\nx', ':::{list-table}\n' + '* - a\n' * 3000 + ':::', ':::{note}\n---\n' + 'a: b\n' * 9000):
             self.body(text)
         self.assertLess(time.monotonic() - start, 15)
+        # A long title isn't said in full by each reference to it, here or from another page.
+        long = 'word ' * 2000
+        write(self.root, {'long.md': '# ' + long})
+        for text in (f'(a)=\n# {long}', f':::{{figure}} a.png\n:label: a\n:enumerator: {long}\n{long}\n:::', f':::{{note}} {long}\n:label: a\nx\n:::', f'# a\n\n(a)=\n:::{{figure}} a.png\n:kind: {long}\nx\n:::'):
+            self.assertLess(len(self.body(text + '\n\n' + '[](#a) {numref}`%s {name} <a>` [](long.md)\n' * 50)), 200000)
+        self.assertRegex(self.body(f'(a)=\n# {long}\n\n[](#a)'), 'word word\u2026</a>')
+        # One wide row doesn't widen the others.
+        for text in (':::{csv-table}\n' + 'a,' * 1000 + '\n' + 'a\n' * 1000 + ':::', ':::{list-table}\n* - a\n' + '  - a\n' * 400 + '* - a\n' * 400 + ':::'):
+            self.assertLess(self.body(text).count('<td>'), 2100)
         deep = ''.join(f'{":" * n}{{note}}\n' for n in range(60, 2, -1)) + 'last word'
         self.assertIn('last word', self.body(deep))
         for text in (':::{note}\nnever closed', ':::{note}\n---\nnot options\n---\nx\n:::', ':::{tab-set}\nloose words\n:::', ':::{div} loose words\n:::', ':::{list-table}\n- loose words\n:::',

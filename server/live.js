@@ -23,8 +23,8 @@ const html = e => {
     x.classList.remove('fresh')
     if (!x.classList.length) x.removeAttribute('class')
     if (x.matches('details')) x.removeAttribute('open')
-    if (x.matches('.tab')) x.removeAttribute('hidden')
-    x.removeAttribute('aria-selected')
+    if (x.matches('.tab')) ['hidden', 'id'].forEach(a => x.removeAttribute(a))
+    if (x.matches('button')) ['aria-selected', 'aria-controls', 'tabindex'].forEach(a => x.removeAttribute(a))
   }
   return copy.outerHTML
 }
