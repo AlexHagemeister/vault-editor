@@ -1,0 +1,6 @@
+latex2mathml 3.81.1 (https://github.com/roniemartinez/latex2mathml), MIT, see LICENSE.
+From latex2mathml-3.81.1.tar.gz on PyPI. Changes:
+- Every file starts with "from __future__ import annotations", so it runs on Python 3.9.
+- __init__.py is empty: it only asked for the installed package's version.
+- converter.py has no main(), and __main__.py is left out.
+Its own HTML is never used. ../formula.py rebuilds the formula from known tags.

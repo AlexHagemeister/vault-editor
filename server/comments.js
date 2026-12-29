@@ -15,7 +15,7 @@ function keep(list, removed = null) {
 
 // ---- The page's text, without footnote numbers, and where each piece sits ----
 const article = document.querySelector('main')
-const skip = '.footnote-ref, .footnote-back, .back, .path, button, details'
+const skip = '.footnote-ref, .footnote-back, .back, .path, .embed, button, details:not(.callout)'
 function textMap() {
   const walk = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, n =>
     n.parentElement.closest(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)

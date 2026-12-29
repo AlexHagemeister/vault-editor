@@ -27,6 +27,24 @@ ul.rows .path { display: block; }
 .back { margin-top: 3rem; border-top: 1px solid var(--line); }
 .back h2 { font-size: 1.05em; margin-top: 1.2em; }
 
+/* callouts, embedded pages, formulas */
+.callout { --kind: #4a8fe0; margin: 1.2em 0; padding: .1rem 1rem; background: color-mix(in srgb, var(--kind) 9%, transparent); border: 1px solid color-mix(in srgb, var(--kind) 30%, transparent); border-left: 3px solid var(--kind); border-radius: 6px; color: var(--text); font-size: 1em; }
+.callout[data-kind=tip] { --kind: #17a398; }
+.callout[data-kind=done] { --kind: #3fa35a; }
+.callout[data-kind=question] { --kind: #c79a1e; }
+.callout[data-kind=warning] { --kind: #dd8130; }
+.callout[data-kind=danger] { --kind: #dc4b4b; }
+.callout[data-kind=example] { --kind: #9168dc; }
+.callout[data-kind=quote] { --kind: #8a8a8a; }
+.callout > .title { font-weight: 600; color: var(--kind); margin: .6em 0; }
+.callout > p:not(.title), .callout > ul, .callout > ol { margin: .6em 0; }
+summary { cursor: pointer; }
+.embed { border-left: 3px solid var(--link); padding-left: 1rem; margin: 1.2em 0; }
+.embed > .path { margin: 0; }
+.embed h1, .embed h2, .embed h3 { margin-top: 1em; font-size: 1.15em; }
+.formula { overflow-x: auto; margin: 1.2em 0; text-align: center; }
+math { font-size: 1.08em; }
+
 /* the preview card */
 #peek { position: absolute; z-index: 9; width: min(30rem, 85vw); max-height: 20rem; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0004; padding: .2rem 1rem; font-size: .85em; }
 #peek h1 { font-size: 1.2em; margin: .6em 0; }

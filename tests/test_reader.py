@@ -64,6 +64,48 @@ class Pages(unittest.TestCase):
         self.assertIn('width=300', self.body('![[pic.png|300]]'))
         self.assertIn('<code>[[house]]</code>', self.body('    [[house]]\n'))
 
+    def test_callouts(self):
+        body = self.body('> [!warning] Mind the **gap**\n> It is wide.\n>\n> - so jump')
+        self.assertIn('<div class="callout" data-kind="warning">\n<p class="title">Mind the <strong>gap</strong></p>\n<p>It is wide.</p>', body)
+        self.assertIn('<li>so jump</li>', body)
+        self.assertIn('<details class="callout" data-kind="note">\n<summary class="title">Info</summary>', self.body('> [!info]-\n> x'))
+        self.assertIn('data-kind="note"', self.body('> [!"><b>x] y\n\n> [!own-kind]\n> x'))
+        self.assertIn('<blockquote>', self.body('> [not] a callout'))
+
+    def test_formulas(self):
+        self.assertIn('<math display="inline"><mrow><msub><mi>a</mi><mn>1</mn></msub>', self.body('So $a_1 * b_1$ is'))
+        for text in ('$$\na_1\n= 2\n$$', '> $$\n> a_1\n> = 2\n> $$', '- x\n\n  $$\n  a_1\n  = 2\n  $$', 'So $$a_1 = 2$$ is'):
+            self.assertIn('<div class="formula"><math display="block">', self.body(text), text)
+        for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20'):
+            self.assertNotIn('<math', self.body(text), text)
+        self.assertIn('<code title="This formula can\u2019t be drawn', self.body('$x^$'))
+        body = self.body(r'$\href{javascript:x()}{a} \text{<script>x</script>} \style{position:fixed}{x} \class{pg}{y}$')
+        for bad in ('href', '<script', 'style=', 'class='):
+            self.assertNotIn(bad, body)
+
+    def test_embedded_pages(self):
+        write(self.root, {'in.md': '# In\n\nTop.^[note]\n\n## Part\n\nMiddle [[house|h]].\n\n### Deep\n\nBelow. ^spot\n\n## Next\n\nLast.',
+                          'loop.md': 'Loop\n\n![[loop]]\n\n![[a]]', '.private/q.md': 'hidden words', 'many.md': '![[many2]]\n\n' * 60, 'many2.md': 'one'})
+        body = self.body('![[in]]')
+        self.assertIn('class="embed"', body)
+        self.assertIn('Top.', body)
+        self.assertNotIn('footnote', body)
+        self.assertNotIn('id="h-', body)
+        body = self.body('![[in#Part]]')
+        self.assertTrue('Middle' in body and 'Below' in body and 'Top.' not in body and 'Last.' not in body)
+        body = self.body('![[in#^spot]]')
+        self.assertTrue('Below.' in body and 'Middle' not in body and 'Below. ^' not in body)
+        self.assertIn('>in &gt; Part</a>', self.body('[[in#Part]]'))
+        self.assertNotIn('class="embed"', self.body('In a line, ![[in]] is a link.'))
+        self.assertNotIn('hidden words', self.body('![[q]]\n\n![[.private/q]]'))
+        self.assertEqual(self.body('![[loop]]').count('class="embed"'), 1)
+        self.assertEqual(self.f.render('many.md')[2].count('class="embed"'), vault.MOST_EMBEDS)
+
+    def test_hidden_comments_and_blocks(self):
+        self.assertEqual(self.body('One %%secret%% two.\n\n%%\nmore\n\nstill\n%%\n\nThree. ^here').replace('\n', ''), '<p>One  two.</p><p id="b-here">Three.</p>')
+        self.assertIn('house.md#b-here"', self.body('[[house#^here]]'))
+        self.assertIn('100% of 50%', self.body('100% of 50%'))
+
     def test_links_from_chat(self):
         ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
         for t, at in (('phome/house.md', ''), ('phouse.md:12', 'home'), ('p../home/house.md', 'papers'), ('phome/house.md', 'papers'),
@@ -79,7 +121,8 @@ class Pages(unittest.TestCase):
 
     def test_a_nasty_page_is_quick(self):
         start = time.monotonic()
-        for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, '[[a|' * 9000, 'https://a' + ')' * 9000, '<div>' * 4000):
+        for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, '[[a|' * 9000, 'https://a' + ')' * 9000, '<div>' * 4000,
+                     '$a' * 9000, '%%' + 'a' * 9000, '$$' * 5001, '> ' * 500 + '[!note] x', '![[house]]\\n\\n' * 500, '$' + '\\\\sqrt{' * 900 + '$', '$x$ ' * 2000):
             self.body(text)
         self.assertLess(time.monotonic() - start, 5)
 
