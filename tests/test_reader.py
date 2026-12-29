@@ -444,6 +444,12 @@ Second.
                      '> ' * 300 + ':::{note}\nx', ':::{list-table}\n' + '* - a\n' * 3000 + ':::', ':::{note}\n---\n' + 'a: b\n' * 9000):
             self.body(text)
         self.assertLess(time.monotonic() - start, 15)
+        # A long title isn't said in full by each reference to it, here or from another page.
+        long = 'word ' * 2000
+        write(self.root, {'long.md': '# ' + long})
+        for text in (f'(a)=\n# {long}', f':::{{figure}} a.png\n:label: a\n:enumerator: {long}\n{long}\n:::', f':::{{note}} {long}\n:label: a\nx\n:::', f'# a\n\n(a)=\n:::{{figure}} a.png\n:kind: {long}\nx\n:::'):
+            self.assertLess(len(self.body(text + '\n\n' + '[](#a) {numref}`%s {name} <a>` [](long.md)\n' * 50)), 200000)
+        self.assertRegex(self.body(f'(a)=\n# {long}\n\n[](#a)'), 'word word\u2026</a>')
         # One wide row doesn't widen the others.
         for text in (':::{csv-table}\n' + 'a,' * 1000 + '\n' + 'a\n' * 1000 + ':::', ':::{list-table}\n* - a\n' + '  - a\n' * 400 + '* - a\n' * 400 + ':::'):
             self.assertLess(self.body(text).count('<td>'), 2100)

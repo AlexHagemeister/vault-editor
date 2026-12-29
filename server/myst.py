@@ -450,6 +450,11 @@ def parse_role(inline, m, state):
     return m.end()
 
 
+def brief(text):
+    """What a reference says of what it leads to. A long title in full at each of many references would make a huge page."""
+    return text if len(text) <= 300 else text[:300].rstrip() + '\u2026'
+
+
 class MystPage(Page):
     """Draws a page with MyST in it. `title` gives the title of the page at a path."""
     labels, headings = {}, {}
@@ -472,14 +477,14 @@ class MystPage(Page):
                 return self.reference(text, to, here)
         if not text:
             found = self.title and not re.match(r'[a-z][a-z0-9+.-]+:', url, re.I) and self.find(url, is_wiki)
-            text = html.escape(found and self.title(found[0]) or url)
+            text = html.escape(found and brief(self.title(found[0])) or url)
         return super().link(text, url, title, is_wiki, is_embed)
 
     def reference(self, text, to, here=None):
         here = here or self.named_here(to)
         if not here:
             return f'<a class="dead" title="Nothing on this page has this label: {html.escape(to)}">{text or html.escape(to)}</a>'
-        id, says, n, title = here
+        id, says, n, title = here[0], *map(brief, here[1:])
         for mark, value in (('%s', n or '?'), ('{number}', n or '?'), ('{name}', title)):
             text = text.replace(mark, html.escape(value))
         return f'<a href="#h-{html.escape(id)}">{text or html.escape(says)}</a>'
