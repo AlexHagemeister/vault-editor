@@ -10,12 +10,13 @@ A Claude Code plugin that opens markdown folders as clean pages beside the chat.
 - `server/comments.py` keeps the comments people leave. `hooks/` tells Claude that there are some, and gives it the tools to read and answer them. **The workflow to design for:** leave comments on a few pages, then say in chat "take a look at what I said".
 - `server/render.py` turns markdown into HTML, with Obsidian's syntax added to mistune as rules. `formula.py` draws LaTeX, and `pages.py` puts the page around it.
 - `server/reader.js`, `comments.js`, `editor.js` and `live.js` run in the page, in that order, and share names. `live.js` keeps an open page up with its file.
-- `server/mistune/` and `server/latex2mathml/` are copies of other people's libraries. `VENDORED.txt` in each says what was changed.
+- `server/typing.js` is the box a page is edited in, and `editor.js` what goes around it: the file, its version, drafts, and staying at the same place. It loads only when someone edits. **The text is never turned into something else and back.** The box holds the file's own text, and what looks finished is drawn over it. Callouts, tables, formulas, pictures, embedded pages and HTML are drawn by `render.py` (`/_draw`), so there is no second way to draw them. A rule for Obsidian's syntax within a line is in both files, so change them together.
+- `server/mistune/`, `server/latex2mathml/` and `server/codemirror/` are copies of other people's libraries. `VENDORED.txt` in each says what was changed. `build/codemirror/` is only for making the last one again.
 
 ## Rules
 
-- **Nothing to install.** The reader uses Python's standard library and the two bundled libraries only, and runs on Python 3.9.
-- **Never lose what someone typed or wrote.** A save checks the version first and keeps what it replaces. Unsaved text survives leaving the page.
+- **Nothing to install.** The reader uses Python's standard library and the bundled libraries only, and runs on Python 3.9. Node is only for making `codemirror.js` again.
+- **Never lose what someone typed or wrote.** An edit changes only what was typed, to the byte. A save checks the version first and keeps what it replaces. Unsaved text survives leaving the page.
 - **A page is untrusted.** Markdown may come from anywhere, so nothing in it may run, load something from the web, or reach another folder. A new way in gets a test that tries it.
 - **This repo will be public.** Nothing personal goes into code, commits, PRs, issues or the sample notes.
 - **Plain words** in the interface and the docs. No em dashes.
@@ -25,5 +26,5 @@ A Claude Code plugin that opens markdown folders as clean pages beside the chat.
 - State lives in GitHub: issues for what is next, PRs for what happened and why. No status or progress files in the repo.
 - One change, one branch, one PR, squash-merged. The PR body opens with "Agent:" when an agent wrote it, says what changed and why, lists the judgment calls, and shows how it was checked. It says `Fixes #N` for each issue it closes.
 - Refine every code PR before merging it (the `refine` skill): fresh reviewers, fixes, then a check in the running reader. The report goes on the PR as a comment.
-- Try a change in a browser, not only in tests, on a copy of `sample/`. `VAULT_EDITOR_PORT` and `VAULT_EDITOR_HOME` keep a trial apart from the reader in daily use.
+- Try a change in a browser, not only in tests, on a copy of `sample/`. `VAULT_EDITOR_PORT` and `VAULT_EDITOR_HOME` keep a trial apart from the reader in daily use. The tests don't cover the scripts in the page. After a change to `typing.js`, compare a page as read and as edited, type in odd places of odd pages, and check that the text is as expected.
 - Making the repo public, releasing, and submitting to a directory are Alex's calls.
