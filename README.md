@@ -1,6 +1,8 @@
-# Vault Editor
+# <img src=".claude-plugin/icon.png" width="36" alt=""> Vault Editor
 
 Read, edit and comment on your Obsidian vault, or any folder of markdown, right beside Claude.
+
+![A half-minute tour: a link's preview, a page updating as its file changes, a comment, an edit, search, and callouts and formulas](docs/demo.gif)
 
 Claude Code shows a linked markdown file as raw text, with `[[links]]` and footnotes left as code. With this plugin, the pages Claude links to open as clean pages instead:
 
