@@ -1,36 +1,161 @@
-# <img src=".claude-plugin/icon.png" width="36" alt=""> Vault Editor
+<div align="center">
 
-Read, edit and comment on your Obsidian vault, or any folder of markdown, right beside Claude.
+<img src=".claude-plugin/icon.png" width="88" alt="">
 
-Claude Code shows a linked markdown file as raw text, with `[[links]]` and footnotes left as code. With this plugin, the pages Claude links to open as clean pages instead:
+# Vault Editor
 
-- **It reads like Obsidian.** `[[wikilinks]]`, embedded pages and pictures, callouts, formulas, footnotes, tables and task lists all work. Hover over a link to see the start of its page.
-- **It keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up. A button takes you to changes further down.
-- **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, jump around a long page from Contents, see what changed lately, and see which pages link to this one.
-- **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose. One button opens the page in Obsidian, or in the app you use for markdown.
-- **Comments, like in a shared doc.** Select some words, press C, and say what's off, on as many pages as you like. Then tell Claude in chat to take a look at what you said. It reads your comments, makes the changes, and answers each one on the page.
+**A better markdown viewer and editor for Claude Code Desktop**
 
-On Linux, use Ctrl for Cmd.
+Obsidian-style pages, right beside your chat.<br>
+For your Obsidian vault, your second brain, your LLM wiki, or any markdown Claude writes.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-7a4fd0?style=for-the-badge)](LICENSE)
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-7a4fd0?style=for-the-badge)](#install)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/V1N723QW1K)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/before-after-dark.webp">
+  <img src="docs/pictures/before-after-light.webp" alt="The same markdown file twice: as raw text, and as a page in Vault Editor">
+</picture>
+
+</div>
 
 ## Install
 
-In a terminal session of Claude Code:
+Paste this into Claude Code:
+
+```
+Install the Vault Editor plugin for me: https://github.com/AlexHagemeister/vault-editor
+```
+
+Then start a new session and click any markdown file Claude mentions. It opens as a page beside the chat.
+
+Works on macOS and Linux. It needs Python 3.9 or later and nothing else.
+
+<details>
+<summary><b>Install it yourself</b></summary>
+
+**In the desktop app:** click **+** next to the prompt box, then Plugins. Choose Add marketplace, enter `AlexHagemeister/vault-editor`, then choose Add plugin.
+
+**In a terminal session of Claude Code:**
 
 ```
 /plugin install vault-editor --marketplace AlexHagemeister/vault-editor
 ```
 
-In the desktop app: **+** next to the prompt box, then Plugins, Add marketplace with `AlexHagemeister/vault-editor`, then Add plugin.
+</details>
 
-It needs macOS or Linux, and Python 3.9 or later as `python3`. Nothing else to install.
+<details>
+<summary><b>Steps for Claude</b></summary>
 
-## Use
+If someone gave you this page and asked you to install the plugin:
 
-Start a session in your vault or project and ask Claude about something in it. Links to markdown pages in its replies open in the reader. In the desktop app that is the browser pane beside the chat.
+1. Check that `python3 --version` says 3.9 or later. If it doesn't, tell them and stop.
+2. Run this. The first part finds Claude Code even when `claude` isn't on the path, as in the desktop app.
 
-`http://localhost:8795` lists the folders you have opened. The `sample` folder here is a small made-up vault to try.
+   ```sh
+   "${CLAUDE_CODE_EXECPATH:-claude}" plugin install vault-editor --marketplace AlexHagemeister/vault-editor
+   ```
 
-### Keeping pages read-only
+3. Tell them it is installed, and that it starts working in their next new session. There, they can click any markdown file you mention.
+
+To update it later, run `"${CLAUDE_CODE_EXECPATH:-claude}" plugin update vault-editor@vault-editor`.
+
+</details>
+
+## Read
+
+Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor shows it the way it was meant to look, with tables, task lists, callouts, formulas, footnotes, pictures and pages inside pages.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/hover-dark.webp">
+  <img src="docs/pictures/hover-light.webp" alt="A link with a preview of its page">
+</picture>
+
+**Links go where they should.** `[[Wikilinks]]` work like in Obsidian. Hover over one to see the start of its page, or click through. Every page also lists the pages that link to it.
+
+</td>
+<td width="50%" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/live-dark.webp">
+  <img src="docs/pictures/live-light.webp" alt="A page with a change lit up">
+</picture>
+
+**The page keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up. One button takes you to it.
+
+</td>
+</tr>
+</table>
+
+Find any page by its name or its text with <kbd>Cmd</kbd> <kbd>O</kbd>. Browse folders with <kbd>Cmd</kbd> <kbd>\</kbd>. Light and dark follow your system. On Linux, use <kbd>Ctrl</kbd>.
+
+## Edit
+
+Press <kbd>Cmd</kbd> <kbd>E</kbd>, type, and save with <kbd>Cmd</kbd> <kbd>S</kbd>.
+
+Claude may be working on the same file, so saving is careful. If the file changed since you opened it, nothing is overwritten. You see both versions and choose. Unsaved text survives closing the page, and the last 50 versions of each page are kept for a month.
+
+One button opens the page in Obsidian, or in the app you use for markdown.
+
+## Comment
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/comments-dark.webp">
+  <img src="docs/pictures/comments-light.webp" alt="Two comments on a page, one of them answered">
+</picture>
+
+</td>
+<td width="50%" valign="top">
+
+Read through what Claude wrote and mark it up, like a shared doc:
+
+1. Select some words and press <kbd>C</kbd>. Say what's off.
+2. Do that on as many pages as you like.
+3. Tell Claude in chat: *take a look at what I said.*
+
+Claude reads your comments, makes the changes, and answers each one on the page.
+
+</td>
+</tr>
+</table>
+
+## Who it's for
+
+**You just want to read markdown properly.** Click any `.md` file Claude mentions, whether it's a plan, a spec or a README, and read it as a page. You don't need Obsidian.
+
+**Claude Code runs your second brain or LLM wiki.** Your links, callouts, embedded pages and previews work the way you're used to, and you can click through the whole vault without leaving the chat. I built Vault Editor to read my own, which Claude keeps with [exocortex](https://github.com/AlexHagemeister/exocortex).
+
+It works in terminal sessions too. There, pages open in your browser.
+
+## Your files stay yours
+
+- **It sends nothing anywhere by itself.** What Claude reads, such as your comments when you ask it to look, goes to Claude like the rest of your chat. The reader listens on this computer only, and pages can't run scripts or load anything from the web.
+- **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
+- **It opens another app only when you press the Open button**, and only for a markdown page.
+- It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
+- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up, and they could also leave a comment that Claude takes for yours. If you share the computer with people you don't trust, don't use this.
+
+<details>
+<summary><b>What it runs</b></summary>
+
+- When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
+- It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
+- It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
+- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. Unsaved changes stay in your browser.
+
+</details>
+
+<details>
+<summary><b>Keep pages read-only</b></summary>
 
 Put a file named `.vault-editor.json` in a folder to say which folders and pages in it can't be edited in the reader. You can still comment on them.
 
@@ -40,26 +165,18 @@ Put a file named `.vault-editor.json` in a folder to say which folders and pages
 
 A mistake in this file locks the whole folder, and the page says what to fix. It only affects this editor, not Claude or your other apps.
 
-## What it runs
+</details>
 
-- When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
-- It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
-- It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
-- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. Unsaved changes stay in your browser.
-
-## What it can see, change and send
-
-- **It sends nothing anywhere by itself.** What Claude reads, such as your comments when you ask it to look, goes to Claude like the rest of your chat. The reader listens on this computer only, and pages can't run scripts or load anything from the web.
-- **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
-- **It opens another app only when you press the Open button**, and only for a markdown page.
-- It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
-- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up, and they could also leave a comment that Claude takes for yours. If you share the computer with people you don't trust, don't use this.
-
-## Problems
+<details>
+<summary><b>If something isn't working</b></summary>
 
 If links still open as raw text, run `python3 server/reader.py open <your folder>` in the plugin's folder. It prints the folder's address, or what went wrong. Use `python3 server/reader.py serve` to run the reader in the terminal and see its errors. Set `VAULT_EDITOR_PORT` to use another port.
 
-## Working on it
+</details>
+
+## Work on it
+
+Try it on the made-up notes in `sample/`:
 
 ```
 claude --plugin-dir .            # try it
@@ -68,5 +185,11 @@ python3 tests/test_reader.py     # the reader
 ```
 
 What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Two libraries are copied in, both trimmed: [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw.
+
+## Support
+
+Vault Editor is free and open source. If it makes your day a little better, you can buy me a coffee.
+
+<a href="https://ko-fi.com/V1N723QW1K"><img src="https://storage.ko-fi.com/cdn/brandasset/v2/support_me_on_kofi_red.png" width="240" alt="Support me on Ko-fi"></a>
 
 MIT license. Made by [Alex Hagemeister](https://alexhagemeister.dev).
