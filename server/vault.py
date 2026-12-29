@@ -5,7 +5,7 @@ Only markdown, pictures and PDFs count, and nothing in hidden folders except .cl
 import hashlib, html, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
 
-from render import IMAGES, anchor, drawer, excerpt, piece
+from render import IMAGES, anchor, drawer, excerpt, named_links, piece
 
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
 PAGES = ('.md', '.markdown')
@@ -408,6 +408,10 @@ class Folder:
         except (KeyError, TypeError):
             raise Refused(400, 'Those weren\u2019t parts of a page.')
         draw = self.drawer(rel, (rel,), self.fresh())
+        try:
+            links = named_links(draw, links)
+        except Exception:  # then the parts show without them
+            links = {}
 
         def one(text, before):
             try:

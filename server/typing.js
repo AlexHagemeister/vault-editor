@@ -125,7 +125,7 @@ function readPage(state, { gaps, drawn, above }) {
   const add = item => { items.push({ off: [], on: [], ...item }); return items.at(-1) }
 
   // Footnotes and named links first, since they may be used before they are written.
-  const notes = [], refs = new Map(), names = new Set()
+  const notes = [], refs = new Map(), names = new Set(), named = new Map()
   const unikey = s => s.split(/\s+/).filter(Boolean).join(' ').toLowerCase().toUpperCase()
   let links = ''
   const front = text.match(/^---\n[^]*?\n---[ \t]*(?:\n|$)/)?.[0].replace(/\n$/, '') ?? ''
@@ -133,7 +133,11 @@ function readPage(state, { gaps, drawn, above }) {
     if (n.name !== 'Paragraph' || n.from < front.length) return
     const d = text.slice(n.from, n.from + 310).match(DEFINITION)
     if (d?.[1][0] === '^') names.add(unikey(d[1].slice(1)))
-    else if (d) links += text.slice(n.from, n.to) + '\n'
+    else if (d) {
+      const link = text.slice(n.from, n.to) + '\n', name = unikey(d[1])
+      links += link
+      if (!named.has(name)) named.set(name, link)
+    }
   } })
   tree.iterate({ enter(n) {
     if (n.from < front.length && n.to <= front.length) return false
@@ -148,7 +152,9 @@ function readPage(state, { gaps, drawn, above }) {
 
   /** The reader's drawing of some markdown, or undefined when it hasn't come yet. */
   function ask(markdown, from) {
-    let key = links && markdown.includes(']') ? markdown + '\0' + links : markdown, before = 0
+    let key = markdown, before = 0
+    // With the named links it uses, so that a change to one of them only asks for the pieces it is in.
+    if (links) for (const m of markdown.matchAll(/(?=\[((?:[^\[\]\\]|\\.)+)\])/g)) key += '\0' + (named.get(unikey(m[1])) ?? '')
     if (/\[\^|\^\[/.test(markdown)) {
       for (const [at, n] of refs) if (at < from) before = Math.max(before, n)
       key += '\0' + before + notes.slice(0, before + 50).join('\0')

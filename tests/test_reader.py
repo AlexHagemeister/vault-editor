@@ -208,6 +208,11 @@ class Pages(unittest.TestCase):
         self.assertEqual(re.findall('<sup>(\\d)', part), ['2', '3', '1'])
         self.assertTrue('[^no]' in part and 'id="footnotes"' not in part)
         self.assertIn('href="/n/home/house.md">x</a>', self.draw('[x][y]', links='[y]: home/house.md\n')[0])
+        # Many named links are read once, not once for each part.
+        start, links = time.monotonic(), ''.join(f'[l{i}]: https://e.org/{i}\n' for i in range(1200))
+        parts = self.draw(*(f'[x][l{i}]' for i in range(1200)), links=links)
+        self.assertIn('href="https://e.org/1199"', parts[-1])
+        self.assertLess(time.monotonic() - start, 3)
         # Drawing a part leaves what the page is known to be made of alone.
         stamp = self.f.stamp('a.md')
         self.draw('![[lease]]')

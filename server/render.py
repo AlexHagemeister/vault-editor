@@ -336,10 +336,17 @@ def drawer(find, embed=None):
     return draw
 
 
-def piece(draw, text, links='', notes=(), before=0):
-    """Part of a page as the whole page would show it, for the editor. `links` are the page's named links, [name]: address.
+def named_links(draw, text):
+    """The named links in some markdown, [name]: address, as `piece` takes them."""
+    env = {'ref_links': {}}
+    draw(text, env)
+    return env['ref_links']
+
+
+def piece(draw, text, links=None, notes=(), before=0):
+    """Part of a page as the whole page would show it, for the editor. `links` are the page's named links, from `named_links`.
     `notes` are the names of its footnotes in the order they are numbered, and `before` how many of them come before this part."""
     names = [f'\0{i}' if n is None else unikey(n) for i, n in enumerate(notes)]
     earlier = names[:before]
-    env = {'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
-    return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(f'{text}\n\n{links}', env).split('<section id="footnotes"')[0])
+    env = {'ref_links': dict(links or {}), 'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
+    return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(text, env).split('<section id="footnotes"')[0])
