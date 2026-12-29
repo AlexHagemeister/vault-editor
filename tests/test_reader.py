@@ -259,6 +259,15 @@ class Pages(unittest.TestCase):
         self.body('# Own title\n\nText.')
         self.assertEqual(pages.peek(self.f, 'a.md').count('<h1'), 1)
         self.assertEqual(pages.peek(self.f, 'home/house.md').count('<h1'), 1)
+        # The card has whole blocks of every kind, and the start of a page whose own HTML is never closed.
+        self.body('> [!tip] T\n> x\n>\n> - y\n\n$$\nx\n$$\n\n<div><p>in</p></div>\n\nafter')
+        card = pages.peek(self.f, 'a.md')
+        for part in ('<div class="callout" data-kind="tip">\n<p class="title">T</p>', '<li>y</li>', '<div class="formula"><math', '<p>in</p></div>', '<p>after</p>'):
+            self.assertIn(part, card)
+        self.body('<div><p>in</p>\n\nafter')
+        self.assertIn('after', pages.peek(self.f, 'a.md'))
+        self.body('word ' * 300 + '\n\nlater')
+        self.assertNotIn('later', pages.peek(self.f, 'a.md'))
 
     def test_what_is_never_shown(self):
         for p in ('.env', '.git/x.md', '.private/p.md', 'keys.json', 'app.py', '../etc/passwd', 'home/../.private/p.md', '/etc/hosts', 'node_modules/m/README.md'):
@@ -460,7 +469,13 @@ class Running(unittest.TestCase):
         for name in ('_typing.js', '_codemirror.js'):
             self.assertEqual(self.get('/' + name)[0], 200)
             self.assertNotIn(name, text)  # only for those who edit
-        for name in ('_codemirror/VENDORED.txt', '_vault.py', '_codemirror/codemirror.js'):
+        self.assertEqual(self.get('/_icons.svg')[2]['Content-Type'], 'image/svg+xml')
+        for name in re.findall('<button[^>]*class=icon[^>]*>', text):
+            self.assertRegex(name, 'title="(.+?)" aria-label="\\1"')
+        # The names of the pages, and when each changed, for the finder.
+        (rel, title, at), = json.loads(self.get(path(one) + '_files')[1])
+        self.assertTrue((rel, title) == ('a.md', 'a') and at > 0)
+        for name in ('_codemirror/VENDORED.txt', '_icons/LICENSE', '_vault.py', '_codemirror/codemirror.js'):
             self.assertEqual(self.get('/' + name)[0], 404)
         self.assertEqual(self.get('/secret/s.md')[0], 404)
         # A website can't learn what exists by asking. Someone following a link gets the page.

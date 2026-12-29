@@ -2,7 +2,7 @@
 // loads when someone edits. Here is what goes around it: the file, its version, drafts, and staying at the same place.
 // The reader refuses a save when the file changed after it was opened, and what
 // you typed is kept in this browser until it is saved or thrown away.
-// Uses el, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
+// Uses el, remark, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
 // closeWriter, article, textMap and closeHint from comments.js.
 const nonce = document.currentScript.nonce  // which lets the page load typing.js too
 const editButton = document.getElementById('edit')
@@ -107,8 +107,7 @@ async function startEditing() {
   } catch (err) {
     editing = false
     editButton.disabled = false
-    editButton.parentElement.querySelector('.note')?.remove()
-    editButton.after(el('span', { className: 'note', role: 'alert', textContent: ' ' + err.message }))
+    remark(err.message)
     return
   }
   for (const d of drafts().filter(d => d.path === here)) {
@@ -257,7 +256,10 @@ async function startEditing() {
 if (editButton) {
   editButton.onclick = startEditing
   editButton.title = `Edit this page (${keys('E')})`
-  if (drafts().some(d => d.path === here)) editButton.textContent = 'Edit (unsaved changes)'
+  if (drafts().some(d => d.path === here)) {
+    editButton.append(el('span', { textContent: ' (unsaved changes)' }))
+    editButton.title += '. It has unsaved changes.'
+  }
 }
 document.addEventListener('keydown', e => {
   if (!isCmd(e) || e.shiftKey || !editButton || finder) return
