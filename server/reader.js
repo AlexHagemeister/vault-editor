@@ -253,7 +253,7 @@ function openFinder() {
 }
 document.querySelectorAll('button.find').forEach(b => { b.onclick = openFinder })
 document.addEventListener('keydown', e => {
-  const cmd = isCmd(e), typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
+  const cmd = isCmd(e), typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable
   if (e.key === 'Escape') { closeOutline(); if (!finder) tuck(); hideCard(); closeFinder() }
   else if ((cmd && (e.key === 'o' || e.key === 'k')) || (e.key === '/' && !typing)) { e.preventDefault(); openFinder() }
   else if (cmd && e.key === '\\') { e.preventDefault(); setSide(!document.body.classList.contains('side')) }

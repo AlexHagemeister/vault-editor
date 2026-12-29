@@ -1,6 +1,6 @@
 // Comments: select text on a page and say what's off. The reader keeps them, so that
 // Claude can read them when the person says so in chat, and answer each one here.
-// Uses el, get, saved, base, urlOf and here from reader.js, and ask from editor.js.
+// Uses el, get, saved, base, urlOf and here from reader.js, and ask and editing from editor.js.
 let list = [], listAt = '', undo = null, trouble = '', notMoved = ''
 const comments = () => list
 const isOpenOne = c => c.answer === undefined
@@ -70,6 +70,7 @@ function headingBefore(node, root) {
 }
 /** What is selected on the page, or null when it is nothing that can be commented on. */
 function picked() {
+  if (editing) return null
   const s = getSelection()
   if (!here || !s.rangeCount || s.isCollapsed) return null
   const r = s.getRangeAt(0)
@@ -102,7 +103,7 @@ function picked() {
 
 // ---- Marks on commented words ----
 function drawMarks() {
-  if (!CSS.highlights) return
+  if (!CSS.highlights || editing) return
   const marks = isWanted => [article, ...article.querySelectorAll('.embed')].flatMap(root => {
     const mine = comments().filter(c => isWanted(c) && c.path === (root.dataset.path ?? here) && c.raw)
     const map = mine.length ? textMap(root) : null
