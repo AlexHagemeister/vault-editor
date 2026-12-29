@@ -55,13 +55,18 @@ def card(today=None):
 
 
 def answer(what, today=None):
-    """What someone pressed on the card. It also counts as snoozed once it has been seen."""
-    if what not in ('star', 'coffee', 'snooze', 'never'):
+    """What someone pressed on the card, or `seen` when it is about to come up. Then the answer is whether it still may:
+    another tab may have settled it. Coming up counts as a snooze, so it doesn't follow anyone from page to page."""
+    if what not in ('seen', 'star', 'coffee', 'snooze', 'never'):
         raise Refused(400, 'That wasn\u2019t an answer.')
     if what in LINKS:
         launch(LINKS[what])
     with vault.SAVING:
-        if what != 'snooze':
+        kept, today = _kept(), today or datetime.date.today()
+        if what in ('star', 'coffee', 'never'):
             _keep({'never': True})
-        elif not _kept().get('never'):
-            _keep({'after': ((today or datetime.date.today()) + datetime.timedelta(SNOOZE)).isoformat()})
+        elif kept.get('never') or what == 'seen' and today.isoformat() < str(kept.get('after', '9')):
+            return False
+        else:
+            _keep({'after': (today + datetime.timedelta(SNOOZE)).isoformat()})
+        return True

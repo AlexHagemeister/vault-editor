@@ -480,6 +480,13 @@ class Favor(unittest.TestCase):
         with self.assertRaises(vault.Refused):
             favor.answer('https://example.org')
 
+    def test_it_comes_up_in_one_tab(self):
+        self.file.write_text('{"after": "2030-01-01"}')
+        self.assertEqual([favor.answer('seen', self.day(1)) for _ in range(2)], [True, False])
+        self.assertTrue(favor.answer('seen', self.day(15)))
+        favor.answer('never', self.day(15))
+        self.assertFalse(favor.answer('seen', self.day(99)))
+
     def test_a_broken_file_never_asks(self):
         for text in ('{"nev', '[]', '7'):
             self.file.write_text(text)

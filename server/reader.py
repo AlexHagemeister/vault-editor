@@ -190,8 +190,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             here = folder(name)
             if here and rest == '_favor':
                 asked = json.loads(sent)
-                favor.answer(asked.get('do') if isinstance(asked, dict) else None)
-                return self.json({})
+                return self.json({'may': favor.answer(asked.get('do') if isinstance(asked, dict) else None)})
             if here and rest == '_comments':
                 return self.json(here.comments.change(json.loads(sent)))
             rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/', '_draw/')) else None

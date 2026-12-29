@@ -260,4 +260,6 @@ main { padding-bottom: 4rem; }
 #favor button.quiet { border: 0; background: none; color: var(--soft); padding-inline: .3em; }
 #favor button.quiet:hover { text-decoration: underline; }
 #favor .note { margin: .6rem 0 0; color: var(--soft); }
+/* In a narrow pane the comments' button would cover it. */
+@media (max-width: 799px) { #favor { bottom: 3.4rem; } }
 @media (min-width: 900px) { .side #favor { left: calc(17rem + .8rem); } }
