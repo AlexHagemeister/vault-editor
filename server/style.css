@@ -181,7 +181,9 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 #editor .cm-panels, #tools .cm-panels { background: none; color: inherit; border: 0; }
 #tools .cm-search { margin-top: .2rem; padding: .4rem 1.6rem .4rem .5rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0003; font-size: 13px; }
 #tools .cm-search input.cm-textfield { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: .25em .5em; }
-#tools .cm-search .cm-button { font-size: 13px; background: var(--side); border: 1px solid var(--line); color: var(--text); }
+#tools .cm-search .cm-button { font-size: 13px; background: var(--side); border: 1px solid var(--line); border-radius: 6px; color: var(--text); }
+#tools .cm-search [name=close] { color: inherit; }
+@media (max-width: 600px) { #tools .cm-search label:has([name=re], [name=word]) { display: none; } }
 #editor .cm-searchMatch { background: #ffd54a66; }
 #editor .cm-searchMatch-selected { background: #ff9f1a88; }
 #editor .cm-tooltip { background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0004; overflow: hidden; }

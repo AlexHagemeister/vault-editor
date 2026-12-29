@@ -676,7 +676,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     extensions: [
       language, CM.history(), CM.indentUnit.of(unit), EditorState.tabSize.of(4), EditorView.lineWrapping, lock.of([]),
       CM.search({ top: true, scrollToMatch: range => EditorView.scrollIntoView(range, { y: 'center' }) }),
-      EditorView.scrollMargins.of(() => ({ top: 52, bottom: 24 })),  // the bar covers the top CM.panels({ topContainer: panel }),
+      EditorView.scrollMargins.of(() => ({ top: 52, bottom: 24 })),  // the bar covers the top
+      CM.panels({ topContainer: panel }),
       CM.autocompletion({ override: [offerPages], icons: false }),
       EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'on', 'aria-label': 'The page\u2019s text' }),
       CM.keymap.of([
