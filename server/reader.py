@@ -132,7 +132,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if rest == '_health':
                 return self.json({'root': here.root})
             if rest == '_files':
-                return self.json([[rel, d.title, d.stamp] for rel, d in sorted(here.docs().items())])
+                return self.json([[rel, d.title] for rel, d in sorted(here.docs().items())])
             if rest == '_search':
                 return self.json(here.search(U.parse_qs(asked.query).get('q', [''])[0][:200]))
             if rest == '_find':
