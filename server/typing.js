@@ -403,9 +403,12 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     if (name && name[1]) add({ from: to - name[0].length, to, within: own, off: [hide.range(to - name[0].length, to)], on: [faint.range(to - name[0].length, to)] })
     else if (name && to - name[0].length === from) always.push(faint.range(from, to))
 
-    // The page runs the lines of a paragraph together. While the cursor is in it, they are lines.
-    if (first.number === end.number || !more) return
+    // The page runs the lines of a paragraph together, and its spaces. While the cursor is in it, they are as they are written.
+    if (!more) return
+    const spaces = [...text.slice(from, to).matchAll(/(?<=\S[ \t])[ \t]+(?=\S)/g)]
+    if (first.number === end.number && !spaces.length) return
     const lines = add({ from, to, within: own })
+    for (const m of spaces) lines.off.push(hide.range(from + m.index, from + m.index + m[0].length))
     for (let n = first.number; n < end.number; n++) {
       const l = doc.line(n), next = doc.line(n + 1), begins = Math.min(more.exec(next.text)[0].length, next.length)
       if (begins) add({ from: next.from, to: next.from + begins - 1, within: own, off: [hide.range(next.from, next.from + begins)], on: [faint.range(next.from, next.from + begins)] })
@@ -637,7 +640,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     const it = add({ from: l.from })
     if (box) {
       const at = begins + 1
-      begins += 4
+      begins += 3 + /^[ \t](?:[ \t]+(?=\S))?/.exec(text.slice(begins + 3, l.to))[0].length
       it.off.push(instead('box ' + /x/i.test(box[1]), () => {
         const e = el('input', { type: 'checkbox', checked: /x/i.test(box[1]), className: 'tick' })
         e.setAttribute('aria-label', 'Done')
@@ -777,7 +780,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const t = el('template')
     t.innerHTML = html
     const only = t.content.children.length === 1 && t.content.firstElementChild
-    const a = t.content.querySelector('a')
+    // Brackets around words with a link in them are no link.
+    const a = only && only.childNodes.length === 1 && only.querySelector(':scope > a')
     drawn.set(key, {
       key, html, inside: only?.tagName === 'P' ? only.innerHTML : html,
       link: a && { className: a.className, attributes: Object.fromEntries(['href', 'title', 'rel'].filter(n => a.hasAttribute(n)).map(n => [n, a.getAttribute(n)])) },
