@@ -7,13 +7,13 @@ A Claude Code plugin that opens markdown folders as clean pages beside the chat.
 - `hooks/` runs inside Claude Code. It starts the reader, finds the links in Claude's messages, and asks the reader which page each one names.
 - `server/reader.py` is the reader: a local web server for the folders a person opened, and the `open` command.
 - `server/vault.py` has the files in one folder: what may be shown, which file a link names, search, and saving. **The rules for links live only here**, so a link opens the same page from chat and from another page.
-- `server/render.py` turns markdown into HTML, with Obsidian's syntax added to mistune as rules. `pages.py` puts the page around it.
-- `server/reader.js`, `comments.js` and `editor.js` run in the page, in that order, and share names.
-- `server/mistune/` is a copy of someone else's library. `VENDORED.txt` says what was changed.
+- `server/render.py` turns markdown into HTML, with Obsidian's syntax added to mistune as rules. `formula.py` draws LaTeX, and `pages.py` puts the page around it.
+- `server/reader.js`, `comments.js`, `editor.js` and `live.js` run in the page, in that order, and share names. `live.js` keeps an open page up with its file.
+- `server/mistune/` and `server/latex2mathml/` are copies of other people's libraries. `VENDORED.txt` in each says what was changed.
 
 ## Rules
 
-- **Nothing to install.** The reader uses Python's standard library and the bundled mistune only, and runs on Python 3.9.
+- **Nothing to install.** The reader uses Python's standard library and the two bundled libraries only, and runs on Python 3.9.
 - **Never lose what someone typed or wrote.** A save checks the version first and keeps what it replaces. Unsaved text survives leaving the page.
 - **A page is untrusted.** Markdown may come from anywhere, so nothing in it may run, load something from the web, or reach another folder. A new way in gets a test that tries it.
 - **This repo will be public.** Nothing personal goes into code, commits, PRs, issues or the sample notes.

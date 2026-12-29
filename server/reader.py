@@ -218,7 +218,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def edited():
-    return [os.path.getmtime(os.path.join(HERE, n)) for n in ('reader.py', 'vault.py', 'pages.py', 'render.py')]
+    return [os.path.getmtime(os.path.join(HERE, n)) for n in sorted(os.listdir(HERE)) if n.endswith('.py')]
 
 
 def in_charge():

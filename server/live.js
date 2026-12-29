@@ -7,6 +7,15 @@ const LOOK_MS = 1500
 let stamp = document.body.dataset.stamp
 const isKept = e => e.matches('.path, .back')
 const blocks = root => [...root.children].filter(e => !isKept(e))
+/** Puts text that sits straight in the page in an element, so that every piece of the page is one. */
+function wrapLoose(root) {
+  for (const n of [...root.childNodes]) {
+    if (n.nodeType !== 3 || /^\s*\n\s*$/.test(n.data)) continue
+    const box = n.ownerDocument.createElement('span')
+    n.replaceWith(box)
+    box.append(n)
+  }
+}
 // A block's HTML as it came: a box the person opened, or one lit before, is still the same.
 const html = e => {
   const copy = e.cloneNode(true)
@@ -69,6 +78,8 @@ addEventListener('scroll', () => { if (unseen.size) drawNews() }, { passive: tru
 
 /** Draws the page's new text. Blocks that are the same stay the same elements, so what is open or on screen stays so. */
 function redraw(fresh) {
+  wrapLoose(article)
+  wrapLoose(fresh)
   const was = blocks(article), now = blocks(fresh)
   const known = new Set(was.flatMap(e => [e, ...e.querySelectorAll(ROWS)]).map(lookOf))
   const pool = Map.groupBy(was, html)
@@ -110,8 +121,10 @@ async function keepUp() {
   }
   if (isSelecting()) return tell('This page changed. Show the new text', () => { getSelection().removeAllRanges(); keepUp().catch(() => {}) }, 'waiting')
   const r = await fetch(urlOf(here))
+  const text = await r.text()
+  // The person may have started something while the page was on its way. Then it waits for the next look.
   if (!r.ok || editing || writer || isSelecting()) return
-  const fresh = new DOMParser().parseFromString(await r.text(), 'text/html')
+  const fresh = new DOMParser().parseFromString(text, 'text/html')
   stamp = fresh.body.dataset.stamp
   document.title = fresh.title
   news.className = ''

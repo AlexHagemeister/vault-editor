@@ -71,12 +71,15 @@ class Pages(unittest.TestCase):
         self.assertIn('<details class="callout" data-kind="note">\n<summary class="title">Info</summary>', self.body('> [!info]-\n> x'))
         self.assertIn('data-kind="note"', self.body('> [!"><b>x] y\n\n> [!own-kind]\n> x'))
         self.assertIn('<blockquote>', self.body('> [not] a callout'))
+        self.assertIn('<div id="b-abc" class="callout" data-kind="tip">\n<p class="title">T</p>\n<p>text</p>', self.body('> [!tip|wide] T\n> text ^abc'))
 
     def test_formulas(self):
         self.assertIn('<math display="inline"><mrow><msub><mi>a</mi><mn>1</mn></msub>', self.body('So $a_1 * b_1$ is'))
         for text in ('$$\na_1\n= 2\n$$', '> $$\n> a_1\n> = 2\n> $$', '- x\n\n  $$\n  a_1\n  = 2\n  $$', 'So $$a_1 = 2$$ is'):
-            self.assertIn('<div class="formula"><math display="block">', self.body(text), text)
-        for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20'):
+            self.assertRegex(self.body(text), '<(div|span) class="formula"><math display="block">', text)
+        self.assertIn('<math', self.body('the $i$th and $y$-axis'))
+        self.assertNotIn('100', self.body(r'$\rule{100em}{100em}$'))
+        for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20', '$HOME/$USER', 'PATH=$PATH:$HOME/bin', '"$FOO"$BAR', '$5/mo, or 5$', 'a$b and c$d', 'Nopa $$ and Zuni $$$'):
             self.assertNotIn('<math', self.body(text), text)
         for bad in ('$x^$', r'$\nosuch{x}$'):
             self.assertIn('<code title="This formula can\u2019t be drawn', self.body(bad))
@@ -97,6 +100,11 @@ class Pages(unittest.TestCase):
         body = self.body('![[in#^spot]]')
         self.assertTrue('Below.' in body and 'Middle' not in body and 'Below. ^' not in body)
         self.assertIn('>in &gt; Part</a>', self.body('[[in#Part]]'))
+        write(self.root, {'t.md': 'Before.\n\n| a |\n|---|\n| cell |\n\n^tab\n\nAfter.'})
+        body = self.body('![[t#^tab]]')
+        self.assertTrue('cell' in body and 'Before' not in body and 'After' not in body)
+        body = self.body('![[in#Nope]]')
+        self.assertTrue('there' in body and 'Top.' not in body)
         self.assertNotIn('class="embed"', self.body('In a line, ![[in]] is a link.'))
         self.assertNotIn('hidden words', self.body('![[q]]\n\n![[.private/q]]'))
         self.assertEqual(self.body('![[loop]]').count('class="embed"'), 1)
@@ -106,6 +114,8 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.body('One %%secret%% two.\n\n%%\nmore\n\nstill\n%%\n\nThree. ^here').replace('\n', ''), '<p>One  two.</p><p id="b-here">Three.</p>')
         self.assertIn('house.md#b-here"', self.body('[[house#^here]]'))
         self.assertIn('100% of 50%', self.body('100% of 50%'))
+        for text in ('a %%only 50% sure%% b', '%%\nonly 50% sure\n%%', '> a\n>\n> %%\n> only\n>\n> 50% sure\n> %%'):
+            self.assertNotIn('sure', self.body(text), text)
 
     def test_properties(self):
         self.assertIn('<tr><th>tags</th><td>a<br>b &lt;c&gt;</td></tr><tr><th>empty</th><td></td></tr>', pages.table_of('tags:\n  - a\n  - "b <c>"\nempty:'))
@@ -152,7 +162,8 @@ class Pages(unittest.TestCase):
     def test_a_nasty_page_is_quick(self):
         start = time.monotonic()
         for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, '[[a|' * 9000, 'https://a' + ')' * 9000, '<div>' * 4000,
-                     '$a' * 9000, '%%' + 'a' * 9000, '$$' * 5001, '> ' * 500 + '[!note] x', '![[house]]\\n\\n' * 500, '$' + '\\\\sqrt{' * 900 + '$', '$x$ ' * 2000):
+                     '$a' * 9000, '%%' + 'a' * 9000, '$$' * 5001, '> ' * 500 + '[!note] x', '![[house]]\n\n' * 500, '$' + r'\sqrt{' * 900 + '$', '$x$ ' * 2000, '%%' + 'a%' * 9000, '<p ' * 8000, '<p a="' * 5000 + '>',
+                     '$' + ''.join(rf'\newcommand{{\z{b}}}{{{{\z{a}}}{{\z{a}}}}}' for a, b in zip('abcdefghijklmnopqrstuvwxy', 'bcdefghijklmnopqrstuvwxyz')) + r'\zz$'):
             self.body(text)
         self.assertLess(time.monotonic() - start, 5)
 

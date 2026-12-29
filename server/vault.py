@@ -2,7 +2,7 @@
 
 Only markdown, pictures and PDFs count, and nothing in hidden folders except .claude.
 """
-import hashlib, json, os, re, subprocess, sys, threading, time, unicodedata
+import hashlib, html, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
 
 from render import IMAGES, anchor, excerpt, to_html
@@ -292,7 +292,7 @@ class Folder:
     def app(self, rel):
         """Which app `opens` a page in: Obsidian for a page of an Obsidian vault, or else whatever the computer uses."""
         is_hidden = any(p.startswith('.') for p in rel.split('/'))  # Obsidian doesn't list these
-        return 'Obsidian' if os.path.isdir(self.full('.obsidian')) and not is_hidden else ''
+        return 'Obsidian' if os.path.isdir(self.full('.obsidian')) and rel.lower().endswith('.md') and not is_hidden else ''
 
     def opens(self, rel):
         """Open a page outside the reader."""
@@ -352,15 +352,15 @@ class Folder:
     def url(self, rel):
         return f'/{U.quote(self.name)}/{U.quote(rel)}'
 
-    def render(self, rel, above=(), left=None):
+    def render(self, rel, above=(), shared=None):
         """A page's title, properties and body as HTML.
 
         Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
-        and `left` holds how many more may be drawn, so pages that embed each other come to an end.
+        and `shared` holds how many more may be drawn, so pages that embed each other come to an end, and the ones drawn already.
         """
         if not above:
             self.inside[rel] = set()
-        above, left = above + (rel,), left or [MOST_EMBEDS]
+        above, shared = above + (rel,), shared or {'left': MOST_EMBEDS}
         props, text = properties(read(self.full(rel)))
 
         def find(target, is_wiki):
@@ -368,11 +368,16 @@ class Folder:
             return (to, self.url(to)) if to else None
 
         def embed(to, at):
-            if not is_page(to) or to in above or len(above) >= DEEPEST or not left[0]:
+            if not is_page(to) or to in above or len(above) >= DEEPEST or not shared['left']:
                 return None
-            left[0] -= 1
+            shared['left'] -= 1
             self.inside[above[0]].add(to)
-            return excerpt(self.render(to, above, left)[2], at)
+            if (to, above) not in shared:
+                shared[to, above] = self.render(to, above, shared)[2]
+            body = shared[to, above]
+            if at and f' id="{html.escape(at)}"' not in body:
+                return '<p class="path">That part of the page isn\u2019t there.</p>\n'
+            return excerpt(body, at)
         return title_of(props, text, rel), props, to_html(text, find, embed)
 
     def search(self, query, limit=30):

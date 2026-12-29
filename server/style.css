@@ -50,7 +50,7 @@ summary { cursor: pointer; }
 .embed { border-left: 3px solid var(--link); padding-left: 1rem; margin: 1.2em 0; }
 .embed > .path { margin: 0; }
 .embed h1, .embed h2, .embed h3 { margin-top: 1em; font-size: 1.15em; }
-.formula { overflow: auto hidden; margin: 1em 0; padding: .3em 0; text-align: center; }
+.formula { display: block; overflow: auto hidden; margin: 1em 0; padding: .3em 0; text-align: center; }
 math { font-size: 1.08em; font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', math; }
 
 .fresh { animation: fresh 3.5s ease-out; border-radius: 4px; }
