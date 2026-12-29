@@ -59,7 +59,7 @@ def title_of(props, text, rel):
     m = re.search(r'''^title:\s*(["']?)(.*?)\1\s*$''', props, re.M)
     if m and m[2]:
         return m[2]
-    first = re.match(r'(?:\s|\([^\s()]+\)=|\+\+\+.*|%.*)*#[ \t]+(.+)', text)  # MyST has labels and comments before it
+    first = re.match(r'(?:[^\S\n]*(?:\([^\s()]+\)=[ \t]*|\+\+\+.*|%.*)?\n)*[^\S\n]*#[ \t]+(.+)', text)  # MyST has labels and comments before it
     return first and plain(first[1]) or bare(os.path.basename(rel))
 
 

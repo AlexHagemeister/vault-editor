@@ -2,7 +2,7 @@
 // loads when someone edits. Here is what goes around it: the file, its version, drafts, and staying at the same place.
 // The reader refuses a save when the file changed after it was opened, and what
 // you typed is kept in this browser until it is saved or thrown away.
-// Uses el, remark, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
+// Uses el, remark, reveal, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
 // closeWriter, article, textMap and closeHint from comments.js.
 const nonce = document.currentScript.nonce  // which lets the page load typing.js too
 const editButton = document.getElementById('edit')
@@ -84,7 +84,7 @@ function wordsOnScreen(root) {
   }
   const x = root.getBoundingClientRect().left + parseFloat(getComputedStyle(root).paddingLeft) + 1
   // Plain text first: what is drawn as a piece only lines up as a whole.
-  for (const skip of ['pre, table, .callout, .formula, math, details', 'math']) {
+  for (const skip of ['pre, table, .callout, .formula, math, details, .fig, .tabs, .box', 'math']) {
     for (let y = TOP; y < innerHeight - 40; y += 6) {
       for (const dx of [0, 45, 90]) {
         const c = caretAt(x + dx, y)
@@ -307,6 +307,7 @@ if (before) {
     else {
       const r = new Range()
       r.setStart(map.nodes[i][1], at - map.nodes[i][0])
+      reveal(map.nodes[i][1].parentElement)
       scrollBy(0, r.getBoundingClientRect().top - before.y)
     }
   }

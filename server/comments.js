@@ -1,6 +1,6 @@
 // Comments: select text on a page and say what's off. The reader keeps them, so that
 // Claude can read them when the person says so in chat, and answer each one here.
-// Uses el, get, saved, base, urlOf and here from reader.js, and ask and editing from editor.js.
+// Uses el, get, saved, base, urlOf, hiddenBy, reveal and here from reader.js, and ask and editing from editor.js.
 let list = [], listAt = '', undo = null, trouble = '', notMoved = ''
 const comments = () => list
 const isOpenOne = c => c.answer === undefined
@@ -82,9 +82,8 @@ function picked() {
   let raw = '', at = -1
   for (const [start, node] of map.nodes) {
     if (!r.intersectsNode(node)) continue
-    // Text in a closed box isn't something the person saw.
-    const box = node.parentElement.closest('details:not([open])')
-    if (box && !node.parentElement.closest('summary')) {
+    // Text in a closed box or tab isn't something the person saw.
+    if (hiddenBy(node.parentElement)) {
       if (raw) break  // the words stay one piece, so they can be found again
       continue
     }
@@ -237,7 +236,10 @@ function drawTray() {
         onclick: e => {
           if (c.path !== here || !c.raw) return
           e.preventDefault()
-          rangeOf(c, map)?.startContainer.parentElement.scrollIntoView({ block: 'center' })
+          const e = rangeOf(c, map)?.startContainer.parentElement
+          if (!e) return
+          reveal(e)
+          e.scrollIntoView({ block: 'center' })
         },
       }),
       ...(c.raw ? [el('q', { textContent: short(oneLine(c.raw), 140) })] : []),

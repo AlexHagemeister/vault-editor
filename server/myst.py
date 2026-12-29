@@ -27,7 +27,7 @@ SIGN = re.compile(r'^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}[ \t]*\{[^}\n]+\
 NOTES = 'note tip hint important attention caution warning danger error seealso'.split()
 TABLES = 'table list-table csv-table'.split()
 CODE = 'code code-block code-cell sourcecode'.split()
-SMALL = {'sub': 'sub', 'subscript': 'sub', 'sup': 'sup', 'superscript': 'sup', 'kbd': 'kbd', 'keyboard': 'kbd', 'u': 'u', 'underline': 'u',
+SMALL = {'sub': 'sub', 'subscript': 'sub', 'sup': 'sup', 'superscript': 'sup', 'kbd': 'kbd class="key"', 'keyboard': 'kbd class="key"', 'u': 'u', 'underline': 'u',
          'del': 'del', 'delete': 'del', 'sc': 'span class="caps"', 'smallcaps': 'span class="caps"'}
 # A paragraph with nothing but pictures in it.
 PICTURES = re.compile(r'(?:\s|!\[[^\]\n]*\]\([^)\n]*\)|!\[\[[^\]\n]*\]\]|<img\b[^>]*>)+$')
@@ -36,7 +36,20 @@ NO = ('false', 'no', 'off', '0')
 
 
 def is_myst(text):
-    return bool(SIGN.search(text))
+    """Whether a page has a sign of MyST that isn't in a block of code."""
+    if not SIGN.search(text):
+        return False
+    code = ''  # the ``` of the block of code we are in
+    for line in text.split('\n'):
+        fence = re.match(r'[ \t>]*(`{3,}|~{3,})(.*)', line)
+        if code:
+            if fence and fence[1].startswith(code) and not fence[2].strip():
+                code = ''
+        elif SIGN.search(line):
+            return True
+        elif fence:
+            code = fence[1]
+    return False
 
 
 # ---- Reading a block ----
@@ -85,6 +98,8 @@ def read_options(body):
     n = 0
     if lines[0].rstrip() == '---':
         end = next((i for i, line in enumerate(lines) if i and line.rstrip() == '---'), None)
+        if end and not all(re.match(r'\s|[\w-]+:(?:\s|$)|- |$', line) for line in lines[1:end]):
+            end = None  # words between two lines
         last = None
         for line in lines[1:end] if end else []:
             m = re.match(r'([\w-]+):(?:\s+(.*))?$', line)
@@ -93,6 +108,8 @@ def read_options(body):
                 options[last] = re.sub(r'''^(["'])(.*)\1$''', r'\2', (m[2] or '').strip())
             elif last:
                 options[last] = f'{options[last]} {line.strip()}'.strip()
+            elif line.strip():
+                return {}, body
         n = end + 1 if end else 0
     else:
         while n < len(lines):
@@ -126,7 +143,7 @@ def parse_directive(parser, m, state):
     made = MAKE.get(block.name, make_other)(block)
     label = block.option('label', 'name')
     if label:
-        made = made if made['type'] in OURS else token('box', [made])
+        made = made if made['type'] in OURS else token('box', [made], look='group')
         made['attrs']['label'] = label
     if not state.parent:
         made['at'] = m.start()
@@ -182,7 +199,7 @@ def make_figure(b):
     caption = token('caption', words)
     kind = re.sub(r'[^\w -]', '', b.option('kind')).lower() or ('table' if is_table else 'figure')
     align = b.option('align')
-    return token('figure', [caption] + shown if is_table else shown + [caption], kind=kind, align=align if align in ('left', 'right') else '',
+    return token('figure', [caption] + shown if is_table else shown + [caption], kind=kind, align=align if align in ('left', 'right') else 'left' if is_table and align != 'center' else '',
                  number='' if b.name == 'image' or b.option('enumerated', 'numbered').lower() in NO else b.option('enumerator') or None)
 
 
@@ -237,15 +254,15 @@ def make_note(b):
 
 def make_tab(b):
     tab = token('tab', b.parse(), title=b.arg or 'Tab', sync=b.option('sync'))
-    return make_set([{**tab, 'is_first': b.is_on('selected')}])
+    return {**make_set([{**tab, 'is_first': b.is_on('selected')}]), 'is_lone': True}
 
 
 def make_tabs(b):
     """Tabs, after anything else that was written between them."""
     inside = b.parse()
-    tabs = [tab for t in inside if t['type'] == 'tabs' for tab in t['children'] if tab['type'] == 'tab']
-    others = [t for t in inside if t['type'] != 'tabs']
-    return make_set(tabs, others) if tabs else token('box', others)
+    tabs = [t['children'][-1] for t in inside if 'is_lone' in t]
+    others = extra(b) + [t for t in inside if 'is_lone' not in t]
+    return make_set(tabs, others) if tabs else token('box', others, look='group')
 
 
 def make_set(tabs, others=()):
@@ -255,10 +272,19 @@ def make_set(tabs, others=()):
     return token('tabs', [*others, {'type': 'tab_names', 'raw': [(t['attrs']['title'], t['attrs']['sync'] or t['attrs']['title'], t['attrs']['is_open']) for t in tabs]}, *tabs])
 
 
+def extra(b):
+    """Words after the name of a block that has no use for them."""
+    return [token('paragraph', text=b.arg)] if b.arg else []
+
+
+def make_group(b):
+    return token('box', extra(b) + b.parse(), look='group')
+
+
 def make_grid(b):
     # One number for each width of screen, the widest last. A grid of twelve is for sizes that a pane has no room for.
     n = int((re.findall(r'\d{1,3}', b.arg) or ['2'])[-1])
-    return token('box', b.parse(), look='grid', columns=2 if n > 4 else max(n, 1))
+    return token('box', ([] if re.match(r'[\d\s]*$', b.arg) else extra(b)) + b.parse(), look='grid', columns=2 if n > 4 else max(n, 1))
 
 
 def make_card(b):
@@ -284,7 +310,7 @@ def make_aside(b):
 
 
 def make_math(b):
-    return {'type': 'formula', 'raw': b.body.strip() or b.arg, 'attrs': {'box': 'div'}}
+    return {'type': 'formula', 'raw': f'{b.arg}\n{b.body}'.strip(), 'attrs': {'box': 'div'}}
 
 
 def make_code(b):
@@ -297,13 +323,13 @@ def make_other(b):
     """A block that isn't known here: its name, and all that is in it."""
     options = ' \u00b7 '.join(f'{k}: {v}' if v else k for k, v in b.options.items())
     inside = [{'type': 'block_code', 'raw': b.body.rstrip('\n') + '\n'}] if b.is_code and b.body.strip() else b.parse()
-    return token('box', [{'type': 'called', 'raw': b.name, 'attrs': {'options': options}}] + ([token('paragraph', text=b.arg)] if b.arg else []) + inside, look='other')
+    return token('box', [{'type': 'called', 'raw': b.name, 'attrs': {'options': options}}] + extra(b) + inside, look='other')
 
 
 MAKE = {**dict.fromkeys(['figure', 'image'] + TABLES, make_figure), **dict.fromkeys(NOTES + ['admonition', 'dropdown'], make_note),
         **dict.fromkeys(['aside', 'margin', 'sidebar', 'topic'], make_aside), **dict.fromkeys(CODE, make_code),
         **dict.fromkeys(['tab-set', 'tabSet'], make_tabs), **dict.fromkeys(['tab-item', 'tabItem', 'tab'], make_tab),
-        **dict.fromkeys(['card', 'grid-item-card'], make_card), **dict.fromkeys(['div', 'grid-item'], lambda b: token('box', b.parse())),
+        **dict.fromkeys(['card', 'grid-item-card'], make_card), **dict.fromkeys(['div', 'grid-item'], make_group),
         'grid': make_grid, 'math': make_math}
 OURS = {'figure', 'callout', 'tabs', 'box'}  # the tokens that take a label
 
@@ -526,7 +552,8 @@ class MystPage(Page):
         return f'<div class="tab" role="tabpanel" aria-label="{html.escape(title)}"{"" if is_open else " hidden=until-found"}>\n{text}</div>\n'
 
     def box(self, text, look='', columns=0, id='', label=''):
-        return f'<div{named(id)} class="box{" " + look if look else ""}"{f" data-columns={columns}" if columns else ""}>\n{text}</div>\n'
+        look = f' class="box {look}"' if look else ''
+        return f'<div{named(id)}{look}{f" data-columns={columns}" if columns else ""}>\n{text}</div>\n'
 
     def card_title(self, text, to):
         if to:
