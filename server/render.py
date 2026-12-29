@@ -345,7 +345,7 @@ def drawer(find, embed=None, title=None):
         if is_myst is None:
             is_myst = myst.is_myst(text)
         if is_myst not in readers:
-            readers[is_myst] = reader(myst.MystPage(find, embed, title), myst.myst) if is_myst else reader(Page(find, embed))
+            readers[is_myst] = reader(myst.MystPage(find, embed, title), {'words': myst.words, 'blocks': myst.blocks}[is_myst]) if is_myst else reader(Page(find, embed))
         md = readers[is_myst]
         state = md.block.state_cls()
         state.env.update(env or {})
@@ -366,5 +366,5 @@ def piece(draw, text, links=None, notes=(), before=0, more=None):
     `more` is what a part of a page with MyST needs to know of the page (`at_part` in myst.py)."""
     names = [f'\0{i}' if n is None else unikey(n) for i, n in enumerate(notes)]
     earlier = names[:before]
-    env = {**(more or {'myst': False}), 'ref_links': dict(links or {}), 'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
+    env = {**(more or {'myst': ''}), 'ref_links': dict(links or {}), 'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(text, env).split('<section id="footnotes"')[0])

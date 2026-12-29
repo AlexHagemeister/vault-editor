@@ -425,7 +425,7 @@ class Folder:
             links = {}
 
         try:
-            known = myst.survey(draw, page) if myst.is_myst(page) else None
+            known = myst.survey(draw, page)
         except Exception:
             known = None
         # JavaScript counts an emoji and the like as two characters. These are the places of theirs, as it counts them.

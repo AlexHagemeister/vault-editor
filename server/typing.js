@@ -27,23 +27,29 @@ const HIDDEN = /%%(?:[^%]|%(?!%)){0,5000}?%%/y
 const DEFINITION = /^\s{0,3}\[([^\]\n]{1,300})\]:(?=\s)[ \t]*/
 // MyST, by the rules in myst.py. They count only on a page with a sign of it.
 const ROLE = /\{(ref|numref|eq|doc|download|button|term|abbr|abbreviation|math|sub|subscript|sup|superscript|kbd|keyboard|u|underline|del|delete|sc|smallcaps)\}(`{1,3})(?!`)([^`]{1,2000})\2(?!`)/y
-const DIRECTIVE = /^( {0,3})(:{3,}|`{3,}|~{3,})[ \t]*\{([^}\n]{1,500})\}([^\n]*)$/
+const DIRECTIVE = /^( {0,3})(:{3,}(?=[ \t]*\{[a-zA-Z](?![\w:-]*=))|(?:`{3,}(?=[^`\n]*$)|~{3,})(?=[ \t]*\{(?:figure|image|table|list-table|csv-table|note|tip|hint|important|attention|caution|warning|danger|error|seealso|admonition|dropdown|aside|margin|sidebar|topic|code|code-block|code-cell|sourcecode|tab-set|tabSet|tab-item|tabItem|tab|card|grid-item-card|div|grid-item|grid|math|include|literalinclude|raw|glossary|toctree|bibliography|iframe|pr(?:oo)?f:[\w-]+)(?![\w:=-])))[ \t]*\{([^}\n]{1,500})\}([^\n]*)$/
 const TARGET = /^ {0,3}\([^\s()]{1,200}\)=[ \t]*$/
 const COMMENT = /^ {0,3}%(?!%)[^\n]*$/
 const CUT = /^ {0,3}\+\+\+(?:[ \t][^\n]*)?$/
-const SIGN = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}[ \t]*\{[^}\n]+\}|(?:`{3,}|~{3,})[ \t]*\{[^}`\n]+\}[^`\n]*$)|^[ \t>]*\([^\s()]{1,200}\)=[ \t]*$|\{(?:ref|numref|eq|doc|download|button|term|abbr|abbreviation|math|sub|subscript|sup|superscript|kbd|keyboard|u|underline|del|delete|sc|smallcaps)\}`+[^`]|\[\]\(#/m
-/** Whether a page has a sign of MyST that isn't in a block of code. */
+const START = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*/
+const MAYBE = /(?::::|```|~~~)[ \t]*\{|\)=|\}`|\[\]\(#/
+const IN_LINE = /\{(?:ref|numref|eq|doc|download|button|term|abbr|abbreviation|math|sub|subscript|sup|superscript|kbd|keyboard|u|underline|del|delete|sc|smallcaps)\}`+[^`]|\[\]\(#/
+const CODE_IN_LINE = /(\{[\w:-]+\})?(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g
+const ITEM = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)/
+const UNREAD = /^(?:([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*)(?:[^]*?\n[ \t>]*\2[`~]*[ \t]*$|[^]*)|[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:<!--(?:[^]*?-->|[^]*)|%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$))/gm
+/** What a page has of MyST, by the same steps as is_myst in myst.py: 'blocks', only 'words', or ''. */
 function isMyst(text) {
-  if (!SIGN.test(text)) return false
-  let code = ''  // the ``` of the block of code we are in
-  for (const line of text.split('\n')) {
-    const fence = /^[ \t>]*(`{3,}|~{3,})(.*)/.exec(line)
-    if (code) {
-      if (fence?.[1].startsWith(code) && !fence[2].trim()) code = ''
-    } else if (SIGN.test(line)) return true
-    else if (fence) code = fence[1]
+  if (!MAYBE.test(text)) return ''
+  let found = '', isList = false
+  for (const line of text.replace(UNREAD, '$1').split('\n')) {
+    if (ITEM.test(line)) isList = true
+    else if (/^\S/.test(line)) isList = false
+    else if (!isList && /^(?: {4}| {0,3}\t)/.test(line)) continue
+    const rest = line.replace(START, '')
+    if (DIRECTIVE.test(rest) || TARGET.test(rest)) return 'blocks'
+    if (IN_LINE.test(line.replace(CODE_IN_LINE, '$1`x'))) found = 'words'
   }
-  return false
+  return found
 }
 const HIGHLIGHT = { resolve: 'Highlight', mark: 'HighlightMark' }
 const OBSIDIAN = {
@@ -78,9 +84,9 @@ const OBSIDIAN = {
   // A footnote's text, a named link's address and a formula of its own each start anew, also without an empty line before.
   parseBlock: [{ name: 'Starts', endLeaf: (cx, line) => /^(\$\$|%%|\[[^\]\n]{1,300}\]:\s)/.test(line.text.slice(line.pos)) }],
 }
-const MYST = {
-  defineNodes: [{ name: 'Directive', block: true }, { name: 'Quiet', block: true }, 'Role'],
-  parseInline: [between('Role', ['{'.charCodeAt(0)], ROLE)],
+const WORDS = { defineNodes: ['Role'], parseInline: [between('Role', ['{'.charCodeAt(0)], ROLE)] }
+const BLOCKS = {
+  defineNodes: [{ name: 'Directive', block: true }, { name: 'Quiet', block: true }],
   parseBlock: [
     {
       // ::: and what is in it, up to a line of as many or more. With ``` it is a FencedCode, which is as long.
@@ -111,7 +117,7 @@ const MYST = {
     { name: 'MystStarts', endLeaf: (cx, line) => { const text = line.text.slice(line.pos); return [DIRECTIVE, TARGET, COMMENT, CUT].some(p => p.test(text)) } },
   ],
 }
-const [language, mystLanguage] = [[], [MYST]].map(more => {
+const [language, wordLanguage, mystLanguage] = [[], [WORDS], [WORDS, BLOCKS]].map(more => {
   const data = CM.defineLanguageFacet()
   const { Table, TaskList, Strikethrough, Autolink } = CM
   return new CM.Language(data, CM.parser.configure([Table, TaskList, Strikethrough, Autolink, OBSIDIAN, ...more,
@@ -870,8 +876,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     return true
   }
   const mode = new CM.Compartment(), lock = new CM.Compartment(), syntax = new CM.Compartment()
-  const syntaxOf = text => (isMyst(text) ? mystLanguage : language)
-  shared.isMystIn = state => syntax.get(state) === mystLanguage
+  const syntaxOf = text => ({ blocks: mystLanguage, words: wordLanguage }[isMyst(text)] ?? language)
+  shared.isMystIn = state => syntax.get(state) !== language
   // The first ::: in a page makes it a MyST page, and taking the last one out makes it another again.
   const switchSyntax = EditorState.transactionExtender.of(tr => {
     const next = tr.docChanged && syntaxOf(tr.newDoc.toString())

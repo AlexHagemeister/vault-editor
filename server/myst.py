@@ -16,15 +16,21 @@ from render import CALLOUTS, IMAGES, Page, slug
 
 ROLES = 'ref numref eq doc download button term abbr abbreviation math sub subscript sup superscript kbd keyboard u underline del delete sc smallcaps'
 ROLE = r'\{(?P<role_name>' + ROLES.replace(' ', '|') + r')\}(?P<ticks>`{1,3})(?!`)(?P<role_text>[^`]{1,2000})(?P=ticks)(?!`)'
-DIRECTIVE = r'^(?P<fence_in> {0,3})(?P<fence>:{3,}|`{3,}|~{3,})[ \t]*\{(?P<fence_head>[^}\n]{1,500})\}(?P<fence_arg>[^\n]*)$'
+# What may come before a block on its line: the marks of quotes and lists.
+START = r'[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*'
 TARGET = r'^ {0,3}\((?P<label_name>[^\s()]{1,200})\)=[ \t]*(?:\n|$)'
 # A comment, and where a page is cut into parts.
 COMMENT = r'^ {0,3}%(?!%)[^\n]*(?:\n|$)'
 CUT = r'^ {0,3}\+\+\+(?:[ \t][^\n]*)?(?:\n|$)'
-SIGN = re.compile(r'^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}[ \t]*\{[^}\n]+\}|(?:`{3,}|~{3,})[ \t]*\{[^}`\n]+\}[^`\n]*$)|^[ \t>]*\([^\s()]{1,200}\)=[ \t]*$|\{(?:'
-                  + ROLES.replace(' ', '|') + r')\}`+[^`]|\[\]\(#', re.M)
+# For `is_myst`: a quick look, signs of MyST within a line, code there with the role before it, and the start of a list's item or a footnote.
+MAYBE = re.compile(r'(?::::|```|~~~)[ \t]*\{|\)=|\}`|\[\]\(#')
+IN_LINE = re.compile(r'\{(?:' + ROLES.replace(' ', '|') + r')\}`+[^`]|\[\]\(#')
+CODE_IN_LINE = re.compile(r'(\{[\w:-]+\})?(`+)(?!`)[^\n]*?(?<!`)\2(?!`)')
+ITEM = r'^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)'
+# Blocks of code, of which the first line stays since it may be MyST, and hidden text.
+UNREAD = re.compile(rf'^(?:({START}(`{{3,}}(?=[^`\n]*$)|~{{3,}})[^\n]*)(?:.*?\n[ \t>]*\2[`~]*[ \t]*$|.*)|{START}(?:<!--(?:.*?-->|.*)|%%(?:[^%]|%(?!%)){{0,50000}}?%%[ \t]*$))', re.M | re.S)
 # The start of a block, up to its }, for `survey` to write in where on the page it is, as this option.
-HEAD = re.compile(r'^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}|`{3,}|~{3,})[ \t]*\{[^}\n]+(?=\})', re.M)
+HEAD = re.compile(rf'^{START}(?::{{3,}}|`{{3,}}|~{{3,}})[ \t]*\{{[^}}\n]+(?=\}})', re.M)
 AT = 'at-in-page'
 
 NOTES = 'note tip hint important attention caution warning danger error seealso'.split()
@@ -39,20 +45,25 @@ NO = ('false', 'no', 'off', '0')
 
 
 def is_myst(text):
-    """Whether a page has a sign of MyST that isn't in a block of code."""
-    if not SIGN.search(text):
-        return False
-    code = ''  # the ``` of the block of code we are in
-    for line in text.split('\n'):
-        fence = re.match(r'[ \t>]*(`{3,}|~{3,})(.*)', line)
-        if code:
-            if fence and fence[1].startswith(code) and not fence[2].strip():
-                code = ''
-        elif SIGN.search(line):
-            return True
-        elif fence:
-            code = fence[1]
-    return False
+    """What a page has of MyST: 'blocks', or only 'words' (roles, and references without words), or '' for nothing.
+    What is in code or hidden doesn't count. Only with blocks do lines like `% this` hide, which mean something else elsewhere."""
+    if not MAYBE.search(text):
+        return ''
+    found, is_list = '', False
+    for line in UNREAD.sub(r'\1', text).split('\n'):
+        if re.match(ITEM, line):
+            is_list = True
+        elif re.match(r'\S', line):
+            is_list = False
+        elif not is_list and re.match(r' {4}| {0,3}\t', line):
+            continue  # code, by its indent
+        rest = re.sub('^' + START, '', line)
+        if re.match(DIRECTIVE, rest) or re.match(TARGET, rest):
+            return 'blocks'
+        # The role before some code stays, and the code itself goes.
+        if IN_LINE.search(CODE_IN_LINE.sub(r'\1`x', line)):
+            found = 'words'
+    return found
 
 
 # ---- Reading a block ----
@@ -92,7 +103,7 @@ def read_head(head):
             options['label'] = word[1:]
         else:
             name = name or word
-    return name or 'div', options
+    return name, options
 
 
 def read_options(body):
@@ -130,8 +141,6 @@ def token(type, children=(), text=None, **attrs):
 
 def parse_directive(parser, m, state):
     fence, arg = m['fence'], m['fence_arg']
-    if fence[0] == '`' and '`' in m['fence_head'] + arg:
-        return None  # code within a line
     start = min(m.end() + 1, len(state.src))
     # As in MyST, it ends at the first line of as many or more. So a block around others needs more than they have.
     end = re.compile(rf'^ {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*(?:\n|$)', re.M).search(state.src, start)
@@ -334,6 +343,12 @@ MAKE = {**dict.fromkeys(['figure', 'image'] + TABLES, make_figure), **dict.fromk
         'grid': make_grid, 'math': make_math}
 OURS = {'figure', 'callout', 'tabs', 'box'}  # the tokens that take a label
 
+# ::: and ``` that start a block. After ::: any name does, but not {.class} or {key=value}, which pandoc and Quarto write.
+# After ``` only one from here: {r}, {python} and {mermaid} are code in R Markdown and Quarto.
+COLONS = r':{3,}(?=[ \t]*\{[a-zA-Z](?![\w:-]*=))'
+TICKS = r'(?:`{3,}(?=[^`\n]*$)|~{3,})(?=[ \t]*\{(?:' + '|'.join([*MAKE, *'include literalinclude raw glossary toctree bibliography iframe'.split()]) + r'|pr(?:oo)?f:[\w-]+)(?![\w:=-]))'
+DIRECTIVE = rf'^(?P<fence_in> {{0,3}})(?P<fence>{COLONS}|{TICKS})[ \t]*\{{(?P<fence_head>[^}}\n]{{1,500}})\}}(?P<fence_arg>[^\n]*)$'
+
 
 # ---- Numbers and labels ----
 def number(md, state):
@@ -412,8 +427,11 @@ def number(md, state):
 
 
 def survey(draw, text):
-    """What `draw` needs to know of a page to draw a part of it by itself."""
-    env = {'myst': True, 'only_count': True, 'labels': {}, 'headings': {}, 'counts': {}, 'starts': {}}
+    """What `draw` needs to know of a page to draw a part of it by itself, or None without MyST."""
+    kind = is_myst(text)
+    if not kind:
+        return None
+    env = {'myst': kind, 'only_count': True, 'labels': {}, 'headings': {}, 'counts': {}, 'starts': {}}
     # Where a figure is can't be seen from inside a list or a quote, so each is told, as an option.
     draw(HEAD.sub(lambda m: f'{m[0]} {AT}={m.start()}', text), env)
     return env
@@ -423,7 +441,7 @@ def at_part(known, at):
     """The same for the part of a page that begins at `at`: how many figures and tables come before it.
     `starts` has that for each of them, in the order they are counted."""
     counts = next((counts for start, counts in known['starts'].items() if start >= at), {})
-    return {'myst': True, 'labels': known['labels'], 'headings': known['headings'], 'counts': dict(counts)}
+    return {'myst': known['myst'], 'labels': known['labels'], 'headings': known['headings'], 'counts': dict(counts)}
 
 
 # ---- Within a line ----
@@ -576,7 +594,14 @@ def named(id):
     return f' id="h-{html.escape(id)}"' if id else ''
 
 
-def myst(md):
+def words(md):
+    """For a page that only has roles and references."""
+    md.inline.register('role', ROLE, parse_role, before='codespan')
+    md.before_render_hooks.append(number)
+
+
+def blocks(md):
+    words(md)
     rules = [('fenced_directive', DIRECTIVE, parse_directive, 'fenced_code'), ('target', TARGET, parse_target, 'list'),
              ('comment', COMMENT, parse_comment, 'list'), ('cut', CUT, parse_cut, 'list')]
     for name, pattern, parse, before in rules:
@@ -585,5 +610,3 @@ def myst(md):
             md.block.insert_rule(some, name, before=before)
     # A quote ends at a line of ``` too, and asks for the usual rule by its name.
     md.block.register('fenced_code', md.block.specification['fenced_code'] + '|' + re.sub(r'\?P<\w+>', '?:', DIRECTIVE), parse_fence)
-    md.inline.register('role', ROLE, parse_role, before='codespan')
-    md.before_render_hooks.append(number)
