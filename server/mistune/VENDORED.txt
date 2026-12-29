@@ -1,0 +1,2 @@
+mistune 3.1.4 (https://github.com/lepture/mistune), BSD-3-Clause, see LICENSE.
+One change: core.py no longer needs typing_extensions on older Pythons.

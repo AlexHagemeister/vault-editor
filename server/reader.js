@@ -1,0 +1,242 @@
+// What the reader's pages can do: hover previews, the folder sidebar, the
+// finder (Cmd+O), and the list of pages that link here. Text from the vault is
+// always put in as text, except the previews, which the reader renders itself.
+const here = document.body.dataset.path
+// Every address starts with the folder's name.
+const base = '/' + encodeURIComponent(document.body.dataset.folder)
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props)
+  e.append(...kids)
+  return e
+}
+const pathUrl = path => '/' + path.split('/').map(encodeURIComponent).join('/')
+const urlOf = path => base + pathUrl(path)
+const get = async url => {
+  const r = await fetch(base + url)
+  if (!r.ok) throw new Error(r.status)
+  return r.json()
+}
+const folderOf = path => path.split('/').slice(0, -1).join('/')
+// Remembered choices are a nicety: a browser that refuses to store them still works.
+const saved = (key, value) => {
+  key = base + ' ' + key
+  try {
+    if (value === undefined) return JSON.parse(localStorage.getItem(key))
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch { return null }
+}
+
+// ---- Hover previews: the start of a page, or a footnote's source ----
+let card, showTimer, hideTimer, turn = 0
+const seen = {}
+function hideCard() {
+  turn++
+  clearTimeout(showTimer)
+  card?.remove()
+  card = null
+}
+function hideSoon() {
+  clearTimeout(showTimer)
+  clearTimeout(hideTimer)
+  hideTimer = setTimeout(hideCard, 250)
+}
+async function showCard(a) {
+  const mine = ++turn
+  let inside
+  if (a.classList.contains('footnote-ref')) {
+    const note = document.getElementById(decodeURIComponent(a.hash.slice(1)))?.cloneNode(true)
+    if (!note) return
+    note.querySelectorAll('.footnote-back').forEach(x => x.remove())
+    inside = note.innerHTML
+  } else {
+    const url = base + '/_peek' + a.pathname.slice(base.length)
+    if (!(url in seen)) {
+      const r = await fetch(url)
+      if (!r.ok) return
+      seen[url] = await r.text()
+    }
+    inside = seen[url]
+  }
+  if (mine !== turn) return
+  card?.remove()
+  card = el('div', { id: 'peek', innerHTML: inside })
+  document.body.append(card)
+  const r = a.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight
+  const above = r.bottom + h + 10 > innerHeight && r.top > h + 10
+  card.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 16)) + scrollX + 'px'
+  card.style.top = (above ? r.top - h - 6 : r.bottom + 6) + scrollY + 'px'
+  card.onmouseenter = () => clearTimeout(hideTimer)
+  card.onmouseleave = hideSoon
+}
+document.addEventListener('mouseover', e => {
+  const a = e.target.closest('main a.pg, main a.footnote-ref')
+  if (!a) return
+  clearTimeout(hideTimer)
+  clearTimeout(showTimer)
+  showTimer = setTimeout(() => showCard(a), 300)
+})
+document.addEventListener('mouseout', e => {
+  if (e.target.closest('main a')) hideSoon()
+})
+
+// ---- The files, asked for once, when something first needs them ----
+let listing
+const files = () => (listing ??= get('/_files').catch(err => { listing = undefined; throw err }))
+
+// ---- Sidebar ----
+const side = el('nav', { id: 'side' })
+async function fillSide() {
+  if (side.childElementCount) return
+  const root = { folders: new Map(), files: [] }
+  for (const [path] of await files()) {
+    const parts = path.split('/')
+    let at = root
+    for (const p of parts.slice(0, -1)) {
+      if (!at.folders.has(p)) at.folders.set(p, { folders: new Map(), files: [] })
+      at = at.folders.get(p)
+    }
+    at.files.push(path)
+  }
+  const open = new Set(saved('open') ?? [])
+  const order = (a, b) => a.localeCompare(b, undefined, { numeric: true })
+  const fill = (into, folder, above) => {
+    for (const name of [...folder.folders.keys()].sort(order)) {
+      const path = above + name
+      const box = el('div')
+      const d = el('details', {}, el('summary', { textContent: name, title: path }), box)
+      // A folder's files are drawn when it is first opened.
+      const draw = () => { if (!box.childElementCount) fill(box, folder.folders.get(name), path + '/') }
+      if (open.has(path) || here.startsWith(path + '/')) { d.open = true; draw() }
+      d.addEventListener('toggle', () => {
+        if (d.open) { draw(); open.add(path) } else open.delete(path)
+        saved('open', [...open])
+      })
+      into.append(d)
+    }
+    for (const path of folder.files.sort(order)) {
+      into.append(el('a', { href: urlOf(path), textContent: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), title: path, className: path === here ? 'here' : '' }))
+    }
+  }
+  fill(side, root, '')
+  side.querySelector('.here')?.scrollIntoView({ block: 'center' })
+}
+const wide = () => innerWidth >= 900
+function setSide(on, keep = true) {
+  document.body.classList.toggle('side', on)
+  if (on) fillSide().catch(() => side.replaceChildren('Could not list the files.'))
+  if (keep) saved('side', on)
+}
+document.body.append(side, el('div', { id: 'bar' },
+  el('button', { textContent: '\u2630', title: 'Folders (Cmd+\\)', onclick: () => setSide(!document.body.classList.contains('side')) }),
+  el('button', { textContent: 'Find', title: 'Find a page (Cmd+O)', onclick: () => openFinder() }),
+  el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' })))
+// In a narrow pane the sidebar covers the page, so it never opens by itself there.
+if (wide() && (saved('side') ?? true)) setSide(true, false)
+
+// ---- Finder: page names first, then pages with the words in them ----
+let finder
+function closeFinder() {
+  finder?.remove()
+  finder = null
+}
+function marked(text, words) {
+  if (!words.length) return [text]
+  const pattern = new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
+  return text.split(pattern).map((s, i) => (i % 2 ? el('mark', { textContent: s }) : s))
+}
+function byName(list, words) {
+  const q = words.join(' ')
+  return list
+    .map(([path, title]) => {
+      const file = path.split('/').pop().replace(/\.(md|markdown)$/i, '').toLowerCase(), t = title.toLowerCase()
+      const all = `${t} ${path.toLowerCase()}`
+      if (!words.every(w => all.includes(w))) return null
+      let score = 0
+      if (file === q || file === q.replaceAll(' ', '-') || t === q) score += 100
+      if (t.startsWith(q)) score += 40
+      else if (file.startsWith(q.replaceAll(' ', '-'))) score += 2
+      score += 10 * words.filter(w => t.includes(w) || file.includes(w)).length
+      if (/(^|\/)(logs?|archives?|retired)\//i.test(path)) score -= 20
+      // Of two pages that match alike, the shorter title is closer to what was typed.
+      return { path, title, score: score - title.length / 10 }
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 12)
+}
+function openFinder() {
+  if (finder) return
+  hideCard()
+  const input = el('input', { placeholder: 'Find a page by name, or by words in it', spellcheck: false })
+  const out = el('ul')
+  finder = el('div', { id: 'find', onmousedown: e => { if (e.target === finder) closeFinder() } }, el('div', {}, input, out))
+  document.body.append(finder)
+  input.focus()
+  let on = 0, asked = 0, timer
+  const rows = () => [...out.querySelectorAll('a')]
+  const light = n => {
+    const all = rows()
+    if (!all.length) return
+    all[on]?.classList.remove('on')
+    on = (n + all.length) % all.length
+    all[on].classList.add('on')
+    all[on].scrollIntoView({ block: 'nearest' })
+  }
+  const row = (x, words) => el('li', {}, el('a', { href: urlOf(x.path) },
+    ...marked(x.title, words),
+    el('span', { className: 'path' }, ...marked(x.path, words)),
+    ...(x.text ? [el('span', { className: 'text' }, ...marked(x.text, words))] : [])))
+  const head = text => el('li', { className: 'head', textContent: text })
+  const draw = async () => {
+    const mine = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean)
+    clearTimeout(timer)
+    if (!words.length) return out.replaceChildren()
+    let names
+    try { names = byName(await files(), words) } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
+    if (mine !== asked) return
+    out.replaceChildren(...(names.length ? [head('Names'), ...names.map(x => row(x, words))] : []))
+    on = 0
+    light(0)
+    if (words.join('').length < 3) return
+    timer = setTimeout(async () => {
+      const found = await get('/_search?q=' + encodeURIComponent(input.value)).catch(() => [])
+      if (mine !== asked) return
+      const had = new Set(names.map(x => x.path)), more = found.filter(x => !had.has(x.path))
+      if (more.length) out.append(head('In pages'), ...more.map(x => row(x, words)))
+      else if (!names.length) out.replaceChildren(head('Nothing found'))
+      if (!names.length) light(0)
+    }, 150)
+  }
+  input.oninput = draw
+  input.onkeydown = e => {
+    if (e.key === 'ArrowDown') light(on + 1)
+    else if (e.key === 'ArrowUp') light(on - 1)
+    else if (e.key === 'Enter') rows()[on]?.click()
+    else return
+    e.preventDefault()
+  }
+}
+document.querySelectorAll('button.find').forEach(b => { b.onclick = openFinder })
+document.addEventListener('keydown', e => {
+  const cmd = e.metaKey || e.ctrlKey, typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
+  if (e.key === 'Escape') { hideCard(); closeFinder() }
+  else if ((cmd && (e.key === 'o' || e.key === 'k')) || (e.key === '/' && !typing)) { e.preventDefault(); openFinder() }
+  else if (cmd && e.key === '\\') { e.preventDefault(); setSide(!document.body.classList.contains('side')) }
+})
+
+// ---- Pages that link here ----
+if (here) {
+  get('/_links' + pathUrl(here)).then(list => {
+    if (!list.length) return
+    const rows = list.map(x => el('li', {}, el('a', { className: 'pg', href: urlOf(x.path), textContent: x.title }),
+      el('span', { className: 'path', textContent: folderOf(x.path) })))
+    const more = rows.splice(15)
+    const ul = el('ul', { className: 'rows' }, ...rows)
+    const box = el('section', { className: 'back' }, el('h2', { textContent: `Pages that link here (${list.length})` }), ul)
+    if (more.length) {
+      const b = el('button', { textContent: `Show ${more.length} more`, onclick: () => { ul.append(...more); b.remove() } })
+      box.append(b)
+    }
+    document.querySelector('main').append(box)
+  }).catch(() => {})
+}
