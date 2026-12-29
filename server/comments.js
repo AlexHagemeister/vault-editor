@@ -236,10 +236,10 @@ function drawTray() {
         onclick: e => {
           if (c.path !== here || !c.raw) return
           e.preventDefault()
-          const e = rangeOf(c, map)?.startContainer.parentElement
-          if (!e) return
-          reveal(e)
-          e.scrollIntoView({ block: 'center' })
+          const at = rangeOf(c, map)?.startContainer.parentElement
+          if (!at) return
+          reveal(at)
+          at.scrollIntoView({ block: 'center' })
         },
       }),
       ...(c.raw ? [el('q', { textContent: short(oneLine(c.raw), 140) })] : []),

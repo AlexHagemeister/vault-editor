@@ -1,7 +1,3 @@
----
-title: The Lantern guide
----
-
 (start)=
 # The Lantern guide
 
