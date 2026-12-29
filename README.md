@@ -4,9 +4,10 @@ Read, edit and comment on your Obsidian vault, or any folder of markdown, right 
 
 Claude Code shows a linked markdown file as raw text, with `[[links]]` and footnotes left as code. With this plugin, the pages Claude links to open as clean pages instead:
 
-- **Links that work.** `[[wikilinks]]`, `![[pictures]]`, footnotes, tables and task lists look the way they do in Obsidian. Hover over a link to see the start of its page.
+- **It reads like Obsidian.** `[[wikilinks]]`, embedded pages and pictures, callouts, formulas, footnotes, tables and task lists all work. Hover over a link to see the start of its page.
+- **It keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up for a moment.
 - **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, see what changed lately, and see which pages link to this one.
-- **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose.
+- **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose. One button opens the page in Obsidian, or in the app you use for markdown.
 - **Comments.** Select some words, press C, and say what's off. "Copy for Claude" turns your comments from any number of pages into one message.
 
 On Linux, use Ctrl for Cmd.
@@ -49,6 +50,7 @@ A mistake in this file locks the whole folder, and the page says what to fix. It
 
 - **It sends nothing anywhere.** The reader listens on this computer only, and pages can't run scripts or load anything from the web.
 - **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
+- **It opens another app only when you press the Open button**, and only for a markdown page.
 - It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
 - Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up. If you share the computer with people you don't trust, don't use this.
 
@@ -64,6 +66,6 @@ claude plugin test .             # the chat side
 python3 tests/test_reader.py     # the reader
 ```
 
-What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). `server/mistune` is a copy of [mistune](https://github.com/lepture/mistune), which turns markdown into HTML.
+What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Two libraries are copied in, both trimmed: [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw.
 
-MIT license.
+MIT license. Made by [Alex Hagemeister](https://alexhagemeister.dev).
