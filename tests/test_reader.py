@@ -293,6 +293,12 @@ class Pages(unittest.TestCase):
         self.assertIn('after', pages.peek(self.f, 'a.md'))
         self.body('![[pic.png]]')
         self.assertEqual(pages.peek(self.f, 'a.md').count('<img'), 1)
+        # A closing tag that closes nothing neither repeats a block nor ends one early.
+        self.body('<p>one</b> two</p></div>\n\nthree')
+        card = pages.peek(self.f, 'a.md')
+        self.assertEqual([card.count(w) for w in ('one', 'two', 'three')], [1, 1, 1])
+        self.body('<p></p>' + '</b>' * 20_000)
+        self.assertLess(len(pages.peek(self.f, 'a.md')), 1000)
         self.body('word ' * 300 + '\n\nlater')
         self.assertNotIn('later', pages.peek(self.f, 'a.md'))
 

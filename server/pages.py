@@ -19,7 +19,7 @@ def peek(vault, rel, at=''):
     for start, end in blocks:
         out += body[start:end]
         size += len(re.sub('<[^>]+>', '', body[start:end]))
-        if size > 900:
+        if size > 900 or len(out) > 50_000:
             break
     # A page's own HTML may never be closed. Then no part of it is whole, and the browser closes it.
     return out if blocks else out + body

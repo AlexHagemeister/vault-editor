@@ -2,6 +2,7 @@
 (both kinds), callouts, formulas, embedded pages, tables, task lists. Extends the
 copy of mistune beside this file."""
 import html, os, re, sys
+from collections import Counter
 from html.parser import HTMLParser
 from urllib.parse import unquote
 
@@ -287,18 +288,21 @@ def _formula(r, text, box):
 
 def elements(body, start=0):
     """Where each whole element of some HTML starts and ends, without the ones inside others."""
-    depth = 0
+    inside, count = [], Counter()  # the elements that are open here
     for tag in re.compile(r'<(/?)([a-z][a-z0-9]*)\b[^>]*>').finditer(body, start):
         if tag[2] in ('br', 'hr', 'img', 'input', 'col', 'wbr'):
             continue
-        if tag[1]:
-            depth = max(0, depth - 1)
-        else:
-            if depth == 0:
+        if not tag[1]:
+            if not inside:
                 start = tag.start()
-            depth += 1
-        if depth == 0:
-            yield start, tag.end()
+            inside.append(tag[2])
+            count[tag[2]] += 1
+        elif count[tag[2]]:  # or it closes nothing
+            while inside[-1] != tag[2]:
+                count[inside.pop()] -= 1
+            count[inside.pop()] -= 1
+            if not inside:
+                yield start, tag.end()
 
 
 def excerpt(body, at=''):

@@ -235,7 +235,7 @@ async function startEditing() {
       button('Use the file\u2019s version', onto(() => {
         area.replace(file)
         keepDraft()
-        mention(`This is the file\u2019s version. ${keys('Z')} brings yours back.`)
+        mention(`This is the file\u2019s version. ${keys('Z')} brings yours back, and saving then replaces the file\u2019s.`)
         area.focus()
       })),
       button('Save mine over it', onto(put)))

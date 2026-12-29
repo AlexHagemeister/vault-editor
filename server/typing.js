@@ -486,7 +486,7 @@ function readPage(state, { gaps, drawn, above, kinds }) {
       // Its lines stay whole and scroll sideways, for which they are made as long as the longest.
       let most = 0
       eachLine(from, to, l => { most = Math.max(most, l.length) })
-      const item = whole(from, to, depth, 'table', isFirst || !depth ? ask(inner(from, to), from) : undefined, { look: l => styled('src sheet', `--rest: ${most - l.length}`) })
+      const item = whole(from, to, depth, 'table', isFirst || !depth ? ask(inner(from, to), from) : undefined, { look: l => styled('src sheet', `${style}; --rest: ${most - l.length}`) })
       node.cursor().iterate(n => { if (n.name === 'TableDelimiter') item.on.push(faint.range(n.from, n.to)) })
       return
     }
@@ -566,9 +566,9 @@ function onBackspace(view) {
   view.dispatch({ changes: { from: line.from + m[1].length, to: main.head }, userEvent: 'delete.backward' })
   return true
 }
-/** Changes the start of each selected line, after the quote marks that the line with the cursor has too. `change` says how. */
+/** Changes the start of each selected line, after the quote marks that the first of them has too. `change` says how. */
 function eachStart({ state, dispatch }, change) {
-  const { main } = state.selection, marks = quoteOf(state.doc.lineAt(main.head).text).split('>').length - 1, changes = []
+  const { main } = state.selection, marks = quoteOf(state.doc.lineAt(main.from).text).split('>').length - 1, changes = []
   const quote = new RegExp(`^(?:[ \\t]*>[ \\t]?){0,${marks}}`)
   for (let at = main.from; at <= main.to;) {
     const line = state.doc.lineAt(at), start = line.from + quote.exec(line.text)[0].length
@@ -582,13 +582,14 @@ function eachStart({ state, dispatch }, change) {
 const quoteOf = text => /^(?:[ \t]*>[ \t]?)*/.exec(text)[0]
 /** Tab moves an item of a list in, and is a tab anywhere else. */
 function onTab(view) {
-  const { state } = view, { head } = state.selection.main, { text } = state.doc.lineAt(head)
+  const { state } = view, { from } = state.selection.main, { text } = state.doc.lineAt(from)
   if (state.readOnly) return true
-  if (!MARKER.test(text) || isCode(state, head)) return CM.insertTab(view)
-  return quoteOf(text) ? eachStart(view, from => ({ from, insert: state.facet(CM.indentUnit) })) : CM.indentMore(view)
+  const isQuoted = quoteOf(text) && !isCode(state, from)
+  if (!MARKER.test(text) && !(isQuoted && !state.selection.main.empty) || isCode(state, from)) return CM.insertTab(view)
+  return isQuoted ? eachStart(view, at => ({ from: at, insert: state.facet(CM.indentUnit) })) : CM.indentMore(view)
 }
 function onShiftTab(view) {
-  const { state } = view, { text } = state.doc.lineAt(state.selection.main.head), quote = quoteOf(text)
+  const { state } = view, { text } = state.doc.lineAt(state.selection.main.from), quote = quoteOf(text)
   if (state.readOnly) return true
   const indent = new RegExp(`^(?:\\t| {1,${state.facet(CM.indentUnit).replace('\t', '    ').length}})`)
   if (quote && indent.test(text.slice(quote.length))) return eachStart(view, (from, rest) => ({ from, to: from + (indent.exec(rest)?.[0].length ?? 0) }))
