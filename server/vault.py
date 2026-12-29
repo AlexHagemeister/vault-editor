@@ -4,6 +4,7 @@ Only markdown, pictures and PDFs count, and nothing in hidden folders except .cl
 """
 import hashlib, html, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
+from bisect import bisect_left
 
 import myst
 from render import IMAGES, anchor, drawer, excerpt, named_links, piece
@@ -427,10 +428,12 @@ class Folder:
             known = myst.survey(draw, page) if myst.is_myst(page) else None
         except Exception:
             known = None
+        # JavaScript counts an emoji and the like as two characters. These are the places of theirs, as it counts them.
+        wide = [i + n for n, i in enumerate(i for i, c in enumerate(page) if c > '\uffff')]
 
         def one(text, before, at):
             try:
-                return piece(draw, text, links, notes, before, known and myst.at_part(draw, page, known, text, at))
+                return piece(draw, text, links, notes, before, known and myst.at_part(draw, page, known, text, at - bisect_left(wide, at)))
             except Exception:  # one part that can't be drawn stays as it is written, and the others show
                 return None
         return [one(*p) for p in some]

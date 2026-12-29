@@ -388,6 +388,11 @@ Second.
         parts = self.f.pieces('a.md', {'pieces': [{'text': t, 'before': 0, 'at': i} for t, i in zip(texts, at)], 'links': '', 'notes': [], 'page': page})
         self.assertEqual([re.search(r'Figure \d', p)[0] for p in parts], ['Figure 1', 'Figure 2', 'Figure 3', 'Figure 4', 'Figure 4'])
         self.assertIn('>Top</a>', parts[4])
+        # The editor counts an emoji as two characters.
+        for before in ('\U0001F600' * 40, '\U0001F600'):
+            spot = len(before) * 2 + 2 + len(fig) + 2
+            part, = self.f.pieces('a.md', {'pieces': [{'text': fig, 'before': 0, 'at': spot}], 'links': '', 'notes': [], 'page': f'{before}\n\n{fig}\n\n{fig}\n\n{fig}'})
+            self.assertIn('Figure 2', part)
         whole = self.body(page)
         for part in parts:
             self.assertIn(re.sub(' id="[^"]*"', '', part).strip(), re.sub(' id="[^"]*"', '', whole))
