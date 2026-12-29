@@ -276,6 +276,7 @@ main { padding-bottom: 4rem; }
 #editor .piece { white-space: normal; cursor: text; }
 #editor div.piece { display: flow-root; }
 #editor span.under { display: block; }
+#editor .src > .under { padding: .6rem 0; font: 17px/1.65 -apple-system, system-ui, sans-serif; }
 #editor div.piece > * { margin-top: 0; margin-bottom: 0; }
 #editor div.piece > :is(.embed, blockquote) > :first-child { margin-top: 0; }
 #editor div.piece > :is(.embed, blockquote) > :last-child { margin-bottom: 0; }
