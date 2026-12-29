@@ -55,7 +55,7 @@ A mistake in this file locks the whole folder, and the page says what to fix. It
 - **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
 - **It opens another app only when you press the Open button**, and only for a markdown page.
 - It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
-- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up. If you share the computer with people you don't trust, don't use this.
+- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up, and they could also leave a comment that Claude takes for yours. If you share the computer with people you don't trust, don't use this.
 
 ## Problems
 

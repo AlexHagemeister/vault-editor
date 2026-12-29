@@ -130,7 +130,10 @@ let told = ''  // the stamp of a change that waits for a selection to go
 async function keepUp() {
   if (document.hidden || writer) return
   const { stamp: now, comments: theirs } = await ask('/_stamp' + pathUrl(here))
-  if (theirs !== listAt) await loadComments()
+  if (theirs !== listAt) {
+    await loadComments()
+    listAt = theirs
+  }
   if (now === null) return tell('This file was moved or deleted. This is how it was.', null, 'gone')
   if (news.className === 'gone') { news.className = ''; drawNews() }
   if (now === stamp) return
@@ -162,6 +165,8 @@ async function keepUp() {
   redraw(fresh.querySelector('main'))
 }
 
+// The folder's front page only has the comments to keep up with.
+if (!here) setInterval(() => { if (!document.hidden && !writer && list.length) loadComments() }, 3000)
 if (here && stamp) {
   const again = () => keepUp().catch(() => {}).finally(() => setTimeout(again, LOOK_MS))
   setTimeout(again, LOOK_MS)

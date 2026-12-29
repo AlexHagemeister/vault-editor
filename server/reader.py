@@ -69,7 +69,7 @@ def add_folder(root):
         name = next((n for n, f in folders.items() if f['root'] == root), None)
         if not name:
             name = re.sub(r'[^\w.-]+', '-', os.path.basename(root)).strip('-._') or 'folder'
-            if name in folders:
+            if name.lower() in map(str.lower, folders):  # some disks don't tell capitals apart
                 name += '-' + hashlib.sha256(root.encode()).hexdigest()[:6]
         folders[name] = {'root': root, 'at': now}
         part = os.path.join(HOME, 'folders.json.new')
@@ -88,7 +88,7 @@ def folder(name):
         return None
     if name not in _folders or _folders[name].root != f['root']:
         _folders[name] = Folder(name, f['root'])
-        _folders[name].comments = Comments(name)
+        _folders[name].comments = Comments(f['root'])
     return _folders[name]
 
 
@@ -137,10 +137,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 at = asks.get('at', [''])[0]
                 return self.json([here.from_chat(t[1:], t[0] == 'w', at) for t in asks.get('t', [])])
             if rest == '_comments':
-                return self.json({**here.comments.all(), 'text': here.comments.for_claude(here.root)})
+                return self.json({**here.comments.all(), 'text': here.comments.for_claude()})
             if rest.startswith('_stamp/'):
                 rel = here.at(rest[7:])
-                return self.json({'stamp': here.stamp(rel) if rel else None, 'comments': here.comments.all()['version']})
+                try:
+                    comments = here.comments.all()['version']
+                except Refused:
+                    comments = None  # the page asks for them then, and shows what is wrong
+                return self.json({'stamp': here.stamp(rel) if rel else None, 'comments': comments})
             if rest.startswith('_links/'):
                 rel = here.at(rest[7:])
                 return self.json(here.links_to(rel) if rel else [])

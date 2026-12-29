@@ -1,26 +1,30 @@
 """The comments a person leaves on the pages of one folder. They are kept in HOME, so that
 Claude can read them when asked, and say on the page what it did about each."""
-import json, os, re, threading, time
+import fcntl, hashlib, json, os, re
 
 from vault import HOME, Refused, version
 
 MOST, LONGEST = 500, 20000
 FIELDS = ('id', 'path', 'raw', 'near', 'section', 'note')
+PLACE = ('raw', 'near', 'section')  # what helps to find the spot, so a part of it will do
 
 
 def checked(c):
     """A comment from a page, with the parts one has and no others."""
-    if not isinstance(c, dict) or not all(isinstance(c.get(k), str) and len(c[k]) <= LONGEST for k in FIELDS) or not c['id'] or not c['note'].strip():
+    if not isinstance(c, dict) or not all(isinstance(c.get(k), str) for k in FIELDS) or not re.fullmatch(r'[\w-]{1,64}', c['id']) or not c['note'].strip():
         raise Refused(400, 'That wasn\u2019t a comment.')
+    if len(c['note']) > LONGEST or len(c['path']) > LONGEST:
+        raise Refused(413, f'A comment can have up to {LONGEST:,} characters.')
     at = c.get('at')
-    kept = {**{k: c[k] for k in FIELDS}, 'at': at if isinstance(at, int) else 0}
+    kept = {**{k: c[k][:LONGEST] if k in PLACE else c[k] for k in FIELDS}, 'at': at if isinstance(at, int) else 0}
     return {**kept, 'answer': c['answer'][:LONGEST]} if isinstance(c.get('answer'), str) else kept
 
 
 class Comments:
-    def __init__(self, name):
-        self.file = os.path.join(HOME, 'comments', name + '.json')
-        self.lock = threading.Lock()
+    def __init__(self, root):
+        # Named after the whole path: a folder's name in addresses may pass to another one.
+        name = re.sub(r'[^\w.-]+', '-', os.path.basename(root))[:80] + '-' + hashlib.sha256(root.encode('utf8', 'replace')).hexdigest()[:12]
+        self.root, self.file = root, os.path.join(HOME, 'comments', name + '.json')
 
     def read(self):
         try:
@@ -45,7 +49,9 @@ class Comments:
                 isinstance(a, dict) and isinstance(a.get('id'), str) and isinstance(a.get('answer'), str) for a in answers):
             raise Refused(400, 'That wasn\u2019t a change to the comments.')
         put = [checked(c) for c in put]
-        with self.lock:
+        os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
+        with open(self.file + '.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
             new = {c['id'] for c in put}
             found = [c for c in self.read() if c['id'] not in remove and c['id'] not in new] + put
             if len(found) > MOST:
@@ -55,25 +61,25 @@ class Comments:
             for a in answers:
                 if a['id'] in by_id:
                     by_id[a['id']]['answer'] = a['answer'].strip()[:LONGEST] or 'Done.'
-            os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
             part = self.file + '.new'
             with open(part, 'w', encoding='utf8') as f:
-                json.dump(found, f, ensure_ascii=False, indent=1)
+                json.dump(found, f, indent=1)
             os.replace(part, self.file)
         return {**self.all(), 'missing': missing}
 
-    def for_claude(self, root):
-        """The open comments as text, page by page."""
-        line = lambda s: re.sub(r'\s+', ' ', s).strip()
+    def for_claude(self):
+        """The open comments as text, page by page. What isn't the user's own words is in quotes that it can't end."""
+        fine = lambda s: s.encode('utf8', 'ignore').decode()
+        quoted = lambda s: json.dumps(re.sub(r'\s+', ' ', fine(s)).strip(), ensure_ascii=False)
         pages = {}
         for c in self.read():
             if 'answer' not in c:
                 pages.setdefault(c['path'], []).append(c)
         out = []
         for path, some in pages.items():
-            out.append(f'# {os.path.join(root, path)}')
+            out.append(f'# {json.dumps(fine(os.path.join(self.root, path)), ensure_ascii=False)}')
             for c in some:
-                where = ', '.join(filter(None, [c['near'] and f'in "{line(c["near"])}"', c['section'] and f'under "{line(c["section"])}"']))
-                on = f'On the words "{line(c["raw"])}"' + (f' ({where})' if where else '') if c['raw'].strip() else 'On the whole page'
-                out.append(f'[{c["id"]}] {on}, the user says:\n{c["note"].strip()}')
+                where = ', '.join(filter(None, [c['near'] and f'in {quoted(c["near"])}', c['section'] and f'under {quoted(c["section"])}']))
+                on = f'On the words {quoted(c["raw"])}' + (f' ({where})' if where else '') if c['raw'].strip() else 'On the whole page'
+                out.append(f'[{c["id"]}] {on}, the user says:\n{fine(c["note"]).strip()}')
         return '\n\n'.join(out)

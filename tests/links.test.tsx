@@ -88,11 +88,25 @@ test('Claude hears of comments once, reads them, and answers them', async ($, on
   const say = async (text: string) => (await $.prompt.submit({ text } as never), notes.at(-1)?.join() ?? '')
   expect(await say('hi')).toBe('')
   seen.comments = [{ id: '1', path: 'a.md', note: 'x' }, { id: '2', path: 'b.md', note: 'y', answer: 'Done.' }]
-  expect(await say('take a look')).toContain('1 open comment in Vault Editor, on a.md.')
+  expect(await say('take a look')).toContain('1 open comment in Vault Editor, on "a.md".')
   expect(await say('and now?')).toBe('')
   const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
   expect(read.result).toContain('the comments')
   const answered = await $.tool.call({ tool: 'mcp__vault-editor__answer_comments', answers: [{ id: '1', answer: 'Fixed.' }] } as never) as any
-  expect(answered.result).toContain('1 still open. The user changed or removed these')
+  expect(answered.result).toContain('Answered 0. 1 still open. The user changed or removed these')
   expect(seen.posted).toEqual([['http://localhost:8795', { answers: [{ id: '1', answer: 'Fixed.' }] }]])
+  // One fewer is not news, and a new one is.
+  seen.comments = [{ id: '3', path: 'a.md', note: 'x' }, { id: '4', path: 'a.md', note: 'x' }]
+  expect(await say('more')).toContain('2 open comments')
+  seen.comments = [seen.comments[0]]
+  expect(await say('yes, option B')).toBe('')
+})
+
+test('Claude is told why the comments cannot be read', async ($, on) => {
+  mock.clock(on)
+  world(on, { isUp: false, exitCode: 1 })
+  on('tool.register', (_: any, e: any) => ({ value: { tool: `mcp__vault-editor__${e.name}` } }))
+  await $.session.start({ cwd: '/v', surface: 'desktop', isInteractive: true })
+  const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
+  expect(JSON.stringify(read)).toContain('There may be some')
 })
