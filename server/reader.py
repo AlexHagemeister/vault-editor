@@ -15,7 +15,8 @@ reader's own.
 It quits after IDLE seconds with no request. Open sessions check on it every
 minute, which keeps it up. When this file or render.py is edited it restarts.
 """
-import fcntl, hashlib, html, http.server, json, mimetypes, os, re, secrets, subprocess, sys, threading, time
+import fcntl, hashlib, html, http.client, http.server, json, mimetypes, os, re, secrets, subprocess, sys, threading, time
+import unicodedata
 import urllib.parse as U
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -27,13 +28,16 @@ PORT = int(os.environ.get('VAULT_EDITOR_PORT') or 8795)
 IDLE = 600
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
 FORGET = 30 * 86400
+KEEP = 50
 PAGES = ('.md', '.markdown')
 SHOWN = PAGES + IMAGES + ('.pdf',)
 SKIP = {'node_modules', 'venv', 'site-packages', '__pycache__', 'worktrees'}
 BIG = 4_000_000
 CONFIG = '.vault-editor.json'
 SELF = os.path.abspath(__file__)
-LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\(<?([^)>#:\n]+)')
+# One save at a time, in every folder. Also held while the reader quits, so it never stops halfway through one.
+SAVING = threading.Lock()
+LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\((?:<([^>#:\n]+)|([^)>#:\s]+))')
 
 
 def allowed(rel):
@@ -91,6 +95,55 @@ def read(path):
         return f.read()
 
 
+def same(path):
+    """A path as it is compared: links on disk followed, and accents and capitals made alike."""
+    return unicodedata.normalize('NFC', os.path.realpath(path)).casefold()
+
+
+def settings_lock(at, page):
+    """Why the settings file in the folder `at` keeps `page` from being edited, or ''."""
+    file = os.path.join(at, CONFIG)
+    try:
+        with open(file, encoding='utf8') as f:
+            settings = json.load(f)
+        paths = settings.pop('readOnly', [])
+        if settings:
+            raise ValueError(f'it doesn\u2019t know the setting \u201c{next(iter(settings))}\u201d')
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+            raise ValueError('readOnly is a list of folders and pages')
+        for p in paths:
+            if not os.path.exists(os.path.join(at, p.strip().strip('/'))):
+                raise ValueError(f'there is no \u201c{p}\u201d')
+    except FileNotFoundError:
+        return ''
+    except (OSError, ValueError, AttributeError, TypeError) as err:
+        return f'Nothing here can be edited until {file} is fixed: {err}.'
+    if any((page + '/').startswith(same(os.path.join(at, p.strip().strip('/'))).rstrip('/') + '/') for p in paths):
+        return f'{file} makes this page read-only.'
+    return ''
+
+
+def keep_before(name, rel, data):
+    """Store the text a save replaces: the last KEEP versions of a page. Gives where it is."""
+    into = os.path.join(HOME, 'before', name, rel)
+    os.makedirs(into, mode=0o700, exist_ok=True)
+    kept = os.path.join(into, f'{time.strftime("%Y-%m-%d %H.%M.%S")} {time.time_ns() % 10**9:09}{os.path.splitext(rel)[1]}')
+    write(kept, data, 'wb')
+    for old in sorted(os.listdir(into))[:-KEEP]:
+        os.remove(os.path.join(into, old))
+    return kept
+
+
+def forget_old():
+    """Delete stored versions that are over a month old."""
+    for d, _, files in os.walk(os.path.join(HOME, 'before'), topdown=False):
+        for n in files:
+            if time.time() - os.path.getmtime(os.path.join(d, n)) > FORGET:
+                os.remove(os.path.join(d, n))
+        if not os.listdir(d):
+            os.rmdir(d)
+
+
 class Refused(Exception):
     """A save or an edit that can't go ahead. `status` is the answer's, and the message is shown."""
 
@@ -112,14 +165,14 @@ class Doc:
         self.title = title_of(properties(text)[0], rel)
         self.low = text.lower()
         # The file names its links point at, to find what links to a page.
-        self.targets = {stem(U.unquote(t)) for pair in LINK.findall(text) for t in pair if t}
+        self.targets = {stem(U.unquote(t)) for some in LINK.findall(text) for t in some if t}
 
 
 class Folder:
     def __init__(self, name, root):
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
-        self.lock, self.saving = threading.Lock(), threading.Lock()
+        self.lock = threading.Lock()
 
     def full(self, rel):
         return os.path.join(self.root, rel)
@@ -183,22 +236,22 @@ class Folder:
         return min(same, key=lambda p: (not is_page(p), p.count('/'), p)) if same else None
 
     def locked(self, rel):
-        """Why a page can't be edited here, or ''."""
+        """Why a page can't be edited here, or ''.
+
+        A settings file in any folder above the page counts, also above the folder that
+        was opened. One that can't be understood locks its folder, so a slip never unlocks a page.
+        """
         if not is_page(rel):
             return 'Only markdown pages can be edited here.'
-        try:
-            with open(self.full(CONFIG), encoding='utf8') as f:
-                paths = json.load(f).get('readOnly', [])
-            if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
-                raise ValueError
-        except FileNotFoundError:
-            paths = []
-        except (OSError, ValueError, AttributeError):
-            return f'{CONFIG} can\u2019t be read, so nothing in this folder can be edited.'
-        for p in paths:
-            p = os.path.normpath(p.strip()).strip('/').lower()
-            if p == '.' or rel.lower() == p or rel.lower().startswith(p + '/'):
-                return f'This folder\u2019s {CONFIG} makes this page read-only.'
+        page = same(self.full(rel))
+        at = os.path.dirname(self.full(rel))
+        while True:
+            why = settings_lock(at, page)
+            if why:
+                return why
+            if at == os.path.dirname(at):
+                break
+            at = os.path.dirname(at)
         return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
 
     def source(self, rel):
@@ -222,7 +275,7 @@ class Folder:
         The file is written in place, which keeps its creation date and tags. The
         text it replaces is stored first, so a failed or mistaken save can be undone.
         """
-        with self.saving:
+        with SAVING:
             now = self.source(rel)
             if now['version'] != was:
                 raise Refused(409, 'This file changed after you opened it.')
@@ -231,9 +284,7 @@ class Folder:
             data = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n' if b'\r\n' in old else '\n').encode('utf8')
             if data == old:
                 return was
-            kept = os.path.join(HOME, 'before', self.name, rel)
-            os.makedirs(os.path.dirname(kept), mode=0o700, exist_ok=True)
-            write(kept, old, 'wb')
+            kept = keep_before(self.name, rel, old)
             if version(open_bytes(full)) != was:
                 raise Refused(409, 'This file changed after you opened it.')
             try:
@@ -277,8 +328,10 @@ class Folder:
             hits.append((-score, rel))
         out = []
         for _, rel in sorted(hits)[:limit]:
-            body = properties(read(self.full(rel)))[1]
-            text = plain(body)
+            try:
+                text = plain(properties(read(self.full(rel)))[1])
+            except OSError:
+                continue  # gone since the last look
             low = text.lower()
             at = next((low.find(w) for w in [q] + words if w in low), 0)
             out.append({'path': rel, 'title': docs[rel].title, 'text': text[max(0, at - 90):at + 160].strip()})
@@ -290,7 +343,11 @@ class Folder:
         for other, d in self.docs().items():
             if other == rel or name not in d.targets or stem(other) == 'index':
                 continue
-            found = {t.strip() for pair in LINK.findall(read(self.full(other))) for t in pair if t and stem(U.unquote(t)) == name}
+            try:
+                text = read(self.full(other))
+            except OSError:
+                continue  # gone since the last look
+            found = {t.strip() for some in LINK.findall(text) for t in some if t and stem(U.unquote(t)) == name}
             if any(self.resolve(t, other) == rel for t in found):
                 out.append({'path': other, 'title': d.title})
         return sorted(out, key=lambda x: x['path'])
@@ -322,7 +379,7 @@ class Folder:
         head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
         why = self.locked(rel)
         edit = (f' &middot; <span title="{html.escape(why)}">Read-only</span>' if why
-                else ' <button id=edit title="Edit this page (Cmd+E)">Edit</button>')
+                else ' <button id=edit>Edit</button>')
         return self.frame(title, rel, f'<div class=path>{html.escape(rel)}{edit}</div>{head}{shown}{body}', nonce)
 
     def home(self, nonce):
@@ -401,12 +458,22 @@ def folder(name):
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = 'vault-editor'
-    last = time.time()
+    server_version = 'vault-editor/' + hashlib.sha256(SELF.encode()).hexdigest()[:8]
+    last = time.monotonic()  # stands still while the computer sleeps
+
+    def is_ours(self):
+        """Whether a request is from the reader's own pages, a program here, or someone opening an address.
+
+        A browser says where each request comes from, and no website can change that. Without this one
+        could learn which files exist, from whether asking for them fails.
+        """
+        Handler.last = time.monotonic()
+        site, went = self.headers.get('Sec-Fetch-Site'), self.headers.get('Sec-Fetch-Dest') == 'document'
+        return (self.headers.get('Host') in (f'localhost:{PORT}', f'127.0.0.1:{PORT}')
+                and (site not in ('cross-site', 'same-site') or (went and self.command == 'GET')))
 
     def do_GET(self):
-        Handler.last = time.time()
-        if self.headers.get('Host') not in (f'localhost:{PORT}', f'127.0.0.1:{PORT}'):
+        if not self.is_ours():
             return self.send_error(403)
         asked = U.urlparse(self.path)
         path = U.unquote(asked.path).lstrip('/')
@@ -455,14 +522,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Save a page: /<folder>/_save/<path>, with {"text", "was"}."""
-        Handler.last = time.time()
-        host = self.headers.get('Host')
-        # A browser says which site a request comes from, and no page can change that. Only the reader's own may save.
-        if host not in (f'localhost:{PORT}', f'127.0.0.1:{PORT}') or self.headers.get('Origin') != f'http://{host}' \
+        if not self.is_ours() or self.headers.get('Origin') != f'http://{self.headers.get("Host")}' \
                 or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(403)
         try:
             size = int(self.headers.get('Content-Length') or 0)
+            sent = self.rfile.read(size) if 0 < size <= 20 * BIG else b''
             if not 0 < size <= 2 * BIG:
                 raise Refused(413, 'This page is too big to save here.')
             name, _, rest = U.unquote(U.urlparse(self.path).path).lstrip('/').partition('/')
@@ -470,7 +535,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             rel = here.at_path(rest[6:]) if here and rest.startswith('_save/') else None
             if not rel:
                 raise Refused(404, 'This file is no longer there.')
-            asked = json.loads(self.rfile.read(size))
+            asked = json.loads(sent)
             if not isinstance(asked, dict) or not isinstance(asked.get('text'), str) or not isinstance(asked.get('was'), str):
                 raise Refused(400, 'That wasn\u2019t a page to save.')
             self.json({'version': here.save(rel, asked['text'], asked['was'])})
@@ -493,7 +558,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Referrer-Policy', 'same-origin')
         self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         if kind != 'application/pdf':
             script = f"; script-src 'nonce-{nonce}'" if nonce else ''
@@ -511,39 +576,53 @@ def edited():
     return [os.path.getmtime(os.path.join(HERE, n)) for n in ('reader.py', 'render.py')]
 
 
+def in_charge():
+    """The reader that was last asked to start. After an update that is the new copy, and the old one makes way."""
+    try:
+        return read(os.path.join(HOME, 'reader'))
+    except OSError:
+        return SELF
+
+
 def watch(server, was):
-    """Quit when nobody has asked for anything in a while; restart when the code changes."""
+    """Quit when nobody has asked for anything in a while or another copy took over; restart when the code changes."""
     while True:
-        time.sleep(5)
-        if time.time() - Handler.last > IDLE:
-            os._exit(0)
+        time.sleep(1)
         try:
             changed = edited() != was
+            done = time.monotonic() - Handler.last > IDLE or in_charge() != SELF
         except OSError:
-            os._exit(0)  # the plugin was removed
-        if changed:
+            changed, done = False, True  # the plugin was removed
+        if not changed and not done:
+            continue
+        with SAVING:
+            if done:
+                os._exit(0)
             server.server_close()
             os.execv(sys.executable, [sys.executable, SELF, 'serve'])
 
 
 def serve():
     was = edited()
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    write(os.path.join(HOME, 'reader'), SELF.encode(), 'wb')
     try:
         server = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
     except OSError as err:
         sys.exit(f'port {PORT} is taken: {err}')
     server.daemon_threads = True
+    forget_old()
     threading.Thread(target=watch, args=(server, was), daemon=True).start()
     server.serve_forever()
 
 
 def is_up():
-    import http.client
+    """Whether this copy of the reader answers."""
     try:
         c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=2)
         c.request('GET', '/', headers={'Host': f'localhost:{PORT}'})
-        return (c.getresponse().getheader('Server') or '').startswith('vault-editor')
-    except OSError:
+        return (c.getresponse().getheader('Server') or '').startswith(Handler.server_version)
+    except (OSError, http.client.HTTPException):
         return False
 
 
@@ -554,14 +633,17 @@ def main():
     if len(args) != 2 or args[0] != 'open':
         sys.exit(__doc__)
     name, root = add_folder(args[1])
-    if not is_up():
-        # The reader outlives the session. If two sessions start one together, the second finds the port taken and quits.
-        subprocess.Popen([sys.executable, SELF, 'serve'], cwd='/', start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(30):
-            time.sleep(0.1)
-            if is_up():
-                break
+    write(os.path.join(HOME, 'reader'), SELF.encode(), 'wb')  # an older copy sees this, and quits
+    for n in range(80):
+        if is_up():
+            break
+        if n % 10 == 0:
+            # The reader outlives the session. If two sessions start one together, the second finds the port taken and quits.
+            subprocess.Popen([sys.executable, SELF, 'serve'], cwd='/', start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.1)
+    else:
+        sys.exit(f'The reader could not start. If another program uses port {PORT}, set VAULT_EDITOR_PORT to a free one.')
     print(json.dumps({'name': name, 'root': root, 'url': f'http://localhost:{PORT}/{U.quote(name)}/'}))
 
 

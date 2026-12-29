@@ -86,7 +86,7 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 
 /* the editor */
 #edit { margin-left: .6em; padding: .1em .7em; }
-.note { color: var(--soft); }
+.path .note, #editor .note { color: var(--soft); }
 #editor { display: flex; flex-direction: column; gap: .5rem; height: calc(100vh - 4.5rem); }
 #editor .top { display: flex; align-items: center; gap: .4rem; }
 #editor .top .path { flex: 1; overflow-wrap: anywhere; }

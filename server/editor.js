@@ -1,10 +1,15 @@
 // Editing a page as plain text: the Edit button or Cmd+E, Save or Cmd+S, then Close.
 // The reader refuses a save when the file changed after it was opened, and what
 // you typed is kept in this browser until it is saved or thrown away.
-// Uses el, base, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting and
+// Uses el, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting and
 // closeWriter from comments.js.
 const editButton = document.getElementById('edit')
-const DRAFT = 'draft ' + here
+const forgetDraft = id => { try { localStorage.removeItem(`${base} draft ${id}`) } catch {} }
+/** Keeps a draft for this tab for as long as the tab is open. False when another tab has it. */
+const hold = id => new Promise(answer => navigator.locks.request(`${base} draft ${id}`, { ifAvailable: true }, lock => {
+  answer(lock !== null)
+  return lock && new Promise(() => {})
+}))
 let editing = false
 
 async function ask(url, options) {
@@ -23,7 +28,7 @@ async function startEditing() {
   if (editing || !editButton || isWriting()) return
   editing = true
   editButton.disabled = true
-  let opened
+  let opened, draft, isElsewhere = false
   try {
     opened = await ask('/_source' + pathUrl(here))
   } catch (err) {
@@ -33,16 +38,21 @@ async function startEditing() {
     editButton.after(el('span', { className: 'note', role: 'alert', textContent: ' ' + err.message }))
     return
   }
+  for (const d of drafts().filter(d => d.path === here)) {
+    if (await hold(d.id)) { draft = d; break }
+    isElsewhere = true
+  }
+  const id = draft?.id ?? crypto.randomUUID()
+  if (!draft) await hold(id)
   hideCard()
   closeWriter()
   const page = document.querySelector('main')
   const was = { y: scrollY, part: scrollY / Math.max(1, document.body.scrollHeight - innerHeight) }
   // `file` is the text in the file as we know it, and `version` says which one that is.
   let file = opened.text, version = opened.version, busy = false
-  const draft = saved(DRAFT)
   const area = el('textarea', { spellcheck: true, value: opened.text, ariaLabel: 'The page\u2019s text. Shift+Tab leaves this box.' })
   const note = el('div', { className: 'note', role: 'status' })
-  const save = el('button', { className: 'main', textContent: 'Save', title: 'Cmd+S', onclick: () => put() })
+  const save = el('button', { className: 'main', textContent: 'Save', title: keys('S'), onclick: () => put() })
   const box = el('div', { id: 'editor' },
     el('div', { className: 'top' }, el('span', { className: 'path', textContent: here }), save,
       el('button', { textContent: 'Close', onclick: () => leave() })),
@@ -53,8 +63,11 @@ async function startEditing() {
   const say = (text, ...buttons) => { canGo = false; note.replaceChildren(text, ...buttons) }
   const mention = (text, ...buttons) => { say(text, ...buttons); canGo = true }
   const button = (textContent, onclick) => el('button', { textContent, onclick })
-  const forget = () => { try { localStorage.removeItem(base + ' ' + DRAFT) } catch {} }
-  const keepDraft = () => { if (isChanged()) saved(DRAFT, { text: area.value, version }); else forget() }
+  const forget = () => forgetDraft(id)
+  const keepDraft = () => {
+    if (!isChanged()) forget()
+    else if (saved('draft ' + id, { path: here, text: area.value, version }) === null) mention('This browser can\u2019t keep a copy of what you type, so save before you leave this page.')
+  }
   const done = () => {
     removeEventListener('beforeunload', warn)
     saved('scroll', { here, y: was.y })
@@ -118,7 +131,7 @@ async function startEditing() {
   document.body.classList.add('editing')
   page.replaceChildren(box)
   addEventListener('beforeunload', warn)
-  area.oninput = () => { keepDraft(); if (canGo) mention('') }
+  area.oninput = () => { if (canGo) mention(''); keepDraft() }
   area.onkeydown = e => {
     if (e.key === 'Tab' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault()
@@ -132,7 +145,10 @@ async function startEditing() {
     version = draft.version
     if (version === opened.version) say('These are your unsaved changes from before. ', button('Throw them away', throwAway))
     else clash('This file changed after you began these edits.')
-  } else if (draft) forget()
+  } else {
+    forget()
+    if (isElsewhere) mention('This page has unsaved changes in another tab too.')
+  }
   scrollTo(0, 0)
   area.focus({ preventScroll: true })
   // Start at the text that was on screen, so that what is typed goes where the person is looking.
@@ -144,10 +160,11 @@ async function startEditing() {
 
 if (editButton) {
   editButton.onclick = startEditing
-  if (saved(DRAFT)) editButton.textContent = 'Edit (unsaved changes)'
+  editButton.title = `Edit this page (${keys('E')})`
+  if (drafts().some(d => d.path === here)) editButton.textContent = 'Edit (unsaved changes)'
 }
 document.addEventListener('keydown', e => {
-  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || !editButton || finder) return
+  if (!isCmd(e) || e.shiftKey || !editButton || finder) return
   if (e.key === 'e') { e.preventDefault(); editing ? editing.leave?.() : startEditing() }
   else if (e.key === 's' && editing) { e.preventDefault(); editing.put?.() }
 })
@@ -161,13 +178,10 @@ if (before) {
 
 // ---- Unsaved changes in this folder, on its front page, even when the file they were for is gone ----
 if (!here) {
-  const start = base + ' draft '
-  const keys = (() => { try { return Object.keys(localStorage).filter(k => k.startsWith(start)) } catch { return [] } })()
-  const rows = keys.map(key => {
-    const path = key.slice(start.length), text = saved('draft ' + path)?.text ?? ''
+  const rows = drafts().map(({ id, path, text }) => {
     const b = el('button', { textContent: 'Copy', onclick: async () => { b.textContent = (await copy(text)) ? 'Copied' : 'Could not copy' } })
     const row = el('li', {}, el('a', { className: 'pg', href: urlOf(path), textContent: path }), ' ', b, ' ',
-      el('button', { textContent: 'Throw away', onclick: () => { localStorage.removeItem(key); row.remove() } }))
+      el('button', { textContent: 'Throw away', onclick: () => { forgetDraft(id); row.remove() } }))
     return row
   })
   if (rows.length) document.querySelector('main h2')?.before(el('h2', { textContent: 'Unsaved changes' }), el('ul', { className: 'rows' }, ...rows))

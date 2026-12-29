@@ -25,6 +25,17 @@ const saved = (key, value) => {
     localStorage.setItem(key, JSON.stringify(value))
   } catch { return null }
 }
+/** Text typed in the editor and not saved yet, in every tab of this folder: { id, path, text, version }. */
+const drafts = () => {
+  const start = base + ' draft '
+  try {
+    return Object.keys(localStorage).filter(k => k.startsWith(start)).map(k => ({ id: k.slice(start.length), ...JSON.parse(localStorage.getItem(k)) }))
+  } catch { return [] }
+}
+// Cmd on a Mac, where Ctrl+E and the like move the cursor, and Ctrl elsewhere.
+const isMac = /Mac/.test(navigator.platform)
+const isCmd = e => !e.altKey && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+const keys = key => (isMac ? 'Cmd+' : 'Ctrl+') + key
 
 // ---- Hover previews: the start of a page, or a footnote's source ----
 let card, showTimer, hideTimer, turn = 0
@@ -85,8 +96,9 @@ const files = () => (listing ??= get('/_files').catch(err => { listing = undefin
 
 // ---- Sidebar ----
 const side = el('nav', { id: 'side' })
-async function fillSide() {
-  if (side.childElementCount) return
+let filling
+const fillSide = () => (filling ??= drawSide().catch(err => { filling = undefined; throw err }))
+async function drawSide() {
   const root = { folders: new Map(), files: [] }
   for (const [path] of await files()) {
     const parts = path.split('/')
@@ -97,7 +109,7 @@ async function fillSide() {
     }
     at.files.push(path)
   }
-  const open = new Set(saved('open') ?? [])
+  const open = new Set(saved('open') ?? []), unsavedPages = new Set(drafts().map(d => d.path))
   const order = (a, b) => a.localeCompare(b, undefined, { numeric: true })
   const fill = (into, folder, above) => {
     for (const name of [...folder.folders.keys()].sort(order)) {
@@ -114,10 +126,11 @@ async function fillSide() {
       into.append(d)
     }
     for (const path of folder.files.sort(order)) {
-      const unsaved = saved('draft ' + path) ? ' \u2022' : ''
+      const unsaved = unsavedPages.has(path) ? ' \u2022' : ''
       into.append(el('a', { href: urlOf(path), textContent: path.split('/').pop().replace(/\.(md|markdown)$/i, '') + unsaved, title: path + (unsaved && ' (unsaved changes)'), className: path === here ? 'here' : '' }))
     }
   }
+  side.replaceChildren()
   fill(side, root, '')
   side.querySelector('.here')?.scrollIntoView({ block: 'center' })
 }
@@ -128,8 +141,8 @@ function setSide(on, keep = true) {
   if (keep) saved('side', on)
 }
 document.body.append(side, el('div', { id: 'bar' },
-  el('button', { textContent: '\u2630', title: 'Folders (Cmd+\\)', onclick: () => setSide(!document.body.classList.contains('side')) }),
-  el('button', { textContent: 'Find', title: 'Find a page (Cmd+O)', onclick: () => openFinder() }),
+  el('button', { textContent: '\u2630', title: `Folders (${keys('\\')})`, onclick: () => setSide(!document.body.classList.contains('side')) }),
+  el('button', { textContent: 'Find', title: `Find a page (${keys('O')})`, onclick: () => openFinder() }),
   el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' })))
 // In a narrow pane the sidebar covers the page, so it never opens by itself there.
 if (wide() && (saved('side') ?? true)) setSide(true, false)
@@ -225,7 +238,7 @@ function openFinder() {
 }
 document.querySelectorAll('button.find').forEach(b => { b.onclick = openFinder })
 document.addEventListener('keydown', e => {
-  const cmd = e.metaKey || e.ctrlKey, typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
+  const cmd = isCmd(e), typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
   if (e.key === 'Escape') { if (!finder) tuck(); hideCard(); closeFinder() }
   else if ((cmd && (e.key === 'o' || e.key === 'k')) || (e.key === '/' && !typing)) { e.preventDefault(); openFinder() }
   else if (cmd && e.key === '\\') { e.preventDefault(); setSide(!document.body.classList.contains('side')) }

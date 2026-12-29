@@ -1,5 +1,5 @@
 """Run: python3 tests/test_reader.py"""
-import http.client, json, os, pathlib, shutil, subprocess, sys, tempfile, time, unittest
+import http.client, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
@@ -92,6 +92,9 @@ class Pages(unittest.TestCase):
             do(*args)
         self.assertEqual(no.exception.status, status, no.exception)
 
+    def kept(self):
+        return sorted(pathlib.Path(reader.HOME, 'before/n/home/house.md').iterdir())
+
     def test_saving(self):
         path = pathlib.Path(self.root, 'home/house.md')
         first = path.read_bytes()
@@ -101,7 +104,7 @@ class Pages(unittest.TestCase):
         now = self.f.save('home/house.md', 'Shorter. é\n', was['version'])
         self.assertEqual(path.read_text('utf8'), 'Shorter. é\n')
         self.assertEqual((path.stat().st_ino, path.stat().st_mode & 0o777), (inode, 0o640))
-        self.assertEqual(pathlib.Path(reader.HOME, 'before/n/home/house.md').read_bytes(), first)
+        self.assertEqual([p.read_bytes() for p in self.kept()], [first])
         self.assertEqual(self.f.source('home/house.md')['version'], now)
         self.assertEqual([x['path'] for x in self.f.search('shorter')], ['home/house.md'])
         # A second save from the page as first opened must not undo the one before it.
@@ -111,6 +114,11 @@ class Pages(unittest.TestCase):
         self.assertEqual(path.read_text(), 'Changed by something else')
         self.f.save('home/house.md', '', self.f.source('home/house.md')['version'])
         self.assertEqual(path.read_bytes(), b'')
+        # Every text that was replaced is still there, the first one too.
+        self.assertEqual([p.read_bytes() for p in self.kept()], [first, b'Changed by something else'])
+        os.utime(self.kept()[0], (0, 0))
+        reader.forget_old()
+        self.assertEqual(len(self.kept()), 1)
 
     def test_a_save_keeps_the_kind_of_line_ending(self):
         path = pathlib.Path(self.root, 'a.md')
@@ -145,11 +153,19 @@ class Pages(unittest.TestCase):
             self.refused(403, self.f.save, p, 'x', reader.version(b'x'))
             self.assertNotIn('id=edit', self.f.page(p, 'n'))
         self.assertIn('id=edit', self.f.page('home/README.md', 'n'))
+        self.assertIn('Read-only', self.f.page('README.md', 'n'))
+        # The same page opened through a folder inside this one is still read-only.
+        self.refused(403, reader.Folder('p', self.root + '/papers').source, 'lease.md')
         self.refused(403, self.f.source, 'img/pic.png')
         # A mistake in the settings locks everything, never the other way round.
-        for bad in ('{', '[]', '{"readOnly": "papers"}'):
+        for bad in ('{', '[]', '{"readOnly": "papers"}', '{"readonly": ["papers"]}', '{"readOnly": ["papers/*"]}', '{"readOnly": ["paper"]}', '{"readOnly": [""]}'):
             write(self.root, {'.vault-editor.json': bad})
             self.refused(403, self.f.source, 'home/house.md')
+        os.symlink(self.root + '/papers', self.root + '/link')
+        write(self.root, {'.vault-editor.json': '{"readOnly": ["link", "HOME"]}'})
+        if os.path.exists(self.root + '/HOME'):  # a disk where capitals don't matter
+            self.refused(403, self.f.source, 'home/house.md')
+        self.refused(403, self.f.source, 'papers/lease.md')
 
 
 class Running(unittest.TestCase):
@@ -173,9 +189,9 @@ class Running(unittest.TestCase):
         r = c.getresponse()
         return r.status, r.read().decode()
 
-    def get(self, path, host=f'localhost:{PORT}', method='GET'):
+    def get(self, path, host=f'localhost:{PORT}', method='GET', headers={}):
         c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
-        c.request(method, path, headers={'Host': host})
+        c.request(method, path, headers={'Host': host, **headers})
         r = c.getresponse()
         return r.status, r.read().decode(), r.headers
 
@@ -199,6 +215,10 @@ class Running(unittest.TestCase):
         self.assertIn('second', text)
         self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
         self.assertEqual(self.get('/secret/s.md')[0], 404)
+        # A website can't learn what exists by asking. Someone following a link gets the page.
+        for there in ('a.md', 'nothing.md'):
+            self.assertEqual(self.get(path(one) + there, headers={'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'empty'})[0], 403)
+        self.assertEqual(self.get(path(one) + 'a.md', headers={'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'document'})[0], 200)
         self.assertEqual(self.get(path(one) + '..%2f..%2fsecret/s.md')[0], 404)
         self.assertEqual(self.get(path(one) + 'a.md', host='evil.example')[0], 403)
         # Saving works from the reader's own pages, and from nowhere else.
@@ -220,6 +240,38 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(save, new)[0], 409)
         self.assertNotEqual(self.open('/').returncode, 0)
         self.assertNotEqual(self.open(os.path.expanduser('~')).returncode, 0)
+
+    def test_a_newer_copy_takes_over(self):
+        write(self.tmp, {'one/notes/a.md': 'x'})
+        old = shutil.copytree(HERE / 'server', self.tmp + '/old')
+        server = subprocess.Popen([sys.executable, old + '/reader.py', 'serve'], env=self.env)
+        self.addCleanup(server.wait)
+        time.sleep(0.5)
+        made = self.open(self.tmp + '/one/notes')
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertEqual(server.wait(5), 0)
+        now = self.get('/')[2]['Server']
+        pathlib.Path(self.tmp, 'state/reader').write_text('gone')  # and the new one quits the same way
+        self.assertIn(reader.Handler.server_version, now)
+        time.sleep(1.5)
+
+    def test_the_port_is_taken(self):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(('127.0.0.1', PORT))
+            s.listen()
+            threading.Thread(target=self.hang_up, args=(s,), daemon=True).start()
+            made = self.open(self.tmp + '/one/notes')
+        self.assertNotEqual(made.returncode, 0)
+        self.assertIn('could not start', made.stderr)
+
+    @staticmethod
+    def hang_up(s):
+        while True:
+            try:
+                s.accept()[0].close()
+            except OSError:
+                return
 
 
 if __name__ == '__main__':
