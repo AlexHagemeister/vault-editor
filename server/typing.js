@@ -606,7 +606,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     if (isDirective(node)) {
       const got = isFirst || !depth ? ask(inner(from, to), from) : undefined
       const kind = /^<\w+[^>]*? class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1], first = line(from), end = line(to)
-      const item = whole(from, to, depth, /^<div class="(formula|box aside)"/.exec(got?.html)?.[1] ?? 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: /^<figure[^>]*>\s*<p><img/.test(got?.html) })
+      const item = whole(from, to, depth, /^<(?:div class=")?(pre|formula|box aside)\b/.exec(got?.html)?.[1] ?? 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: /^<figure[^>]*>\s*<p><img/.test(got?.html) })
       if (kind) item.on.push(faint.range(from, first.to), ...(end.number > first.number && /^[\s>]*[:`~]{3,}\s*$/.test(end.text) ? [faint.range(end.from, end.to)] : []))
       return
     }
