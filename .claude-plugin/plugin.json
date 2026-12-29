@@ -2,11 +2,19 @@
   "name": "vault-editor",
   "displayName": "Vault Editor",
   "version": "0.1.0",
-  "description": "Opens the markdown pages Claude links to as readable pages beside the chat, with working [[links]], search and comments.",
-  "author": { "name": "Alex Hagemeister", "url": "https://alexhagemeister.dev" },
+  "description": "Opens the markdown pages Claude links to as readable pages beside the chat, with working [[links]], search, comments and editing.",
+  "author": {
+    "name": "Alex Hagemeister",
+    "url": "https://alexhagemeister.dev"
+  },
   "homepage": "https://github.com/AlexHagemeister/vault-editor",
   "repository": "https://github.com/AlexHagemeister/vault-editor",
   "license": "MIT",
-  "keywords": ["markdown", "obsidian", "wikilinks", "notes"],
+  "keywords": [
+    "markdown",
+    "obsidian",
+    "wikilinks",
+    "notes"
+  ],
   "types": "./types/index.d.ts"
 }

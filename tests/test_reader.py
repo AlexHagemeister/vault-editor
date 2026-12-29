@@ -3,9 +3,11 @@ import http.client, json, os, pathlib, shutil, socket, subprocess, sys, tempfile
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import reader
+import pages, reader, vault
 
-PORT = 8797
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    PORT = s.getsockname()[1]
 
 
 def write(root, files):
@@ -24,9 +26,9 @@ class Pages(unittest.TestCase):
             'a.md': '', 'home/house.md': '---\ntitle: "My house"\n---\nRent.^[ [[lease|Lease, 2026]].]\n', 'papers/lease.md': 'x',
             'img/pic.png': 'x', '.env': 'KEY=1', '.git/x.md': 'x', '.private/p.md': 'private', '.claude/skills/s/SKILL.md': 'x',
             'keys.json': '{}', 'app.py': 'x', 'node_modules/m/README.md': 'x', 'logs/old.md': 'red door', 'home/README.md': 'x', 'README.md': 'x'})
-        self.f = reader.Folder('n', self.root)
-        home, reader.HOME = reader.HOME, self.root + '-state'
-        self.addCleanup(lambda: (shutil.rmtree(reader.HOME, ignore_errors=True), setattr(reader, 'HOME', home)))
+        self.f = vault.Folder('n', self.root)
+        home, vault.HOME = vault.HOME, self.root + '-state'
+        self.addCleanup(lambda: (shutil.rmtree(vault.HOME, ignore_errors=True), setattr(vault, 'HOME', home)))
 
     def body(self, text):
         pathlib.Path(self.root, 'a.md').write_text(text)
@@ -46,11 +48,39 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.f.resolve('README.md', 'home/house.md'), 'home/README.md')
         self.assertEqual(self.f.resolve('README', 'papers/lease.md'), 'README.md')
 
+    def test_links_as_in_obsidian(self):
+        write(self.root, {'x/note.md': '', 'y/z/note.md': '', 'y/page.md': '[[note]] [[NOTE]]', 'Caf\u0065\u0301.md': ''})
+        self.assertEqual(self.f.resolve('note', 'y/page.md'), 'y/z/note.md')
+        self.assertEqual(self.f.resolve('note', 'a.md'), 'x/note.md')
+        self.assertEqual(self.f.resolve('HOME/House', 'a.md'), 'home/house.md')
+        self.assertEqual(vault.alike(self.f.resolve('Caf\u00e9', 'a.md')), 'caf\u00e9.md')
+        self.assertIn('href="#h-the-roof"', self.body('[[#The Roof]]'))
+        self.assertIn('house.md#h-b"', self.body('[[house#A#B]]'))
+        self.assertIn('?a=1&amp;copy=2&amp;region=us"', self.body('https://e.org/?a=1&copy=2&region=us.'))
+        self.assertIn('width=300', self.body('![[pic.png|300]]'))
+        self.assertIn('<code>[[house]]</code>', self.body('    [[house]]\n'))
+
+    def test_links_from_chat(self):
+        ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
+        for t, at in (('phome/house.md', ''), ('phouse.md:12', 'home'), ('p../home/house.md', 'papers'), ('phome/house.md', 'papers'),
+                      (f'p{self.root}/home/house.md', ''), ('whouse', ''), ('whome/house', 'papers')):
+            self.assertEqual(ask(t, at), '/n/home/house.md', t)
+        self.assertEqual(ask('whouse#The roof'), '/n/home/house.md#h-the-roof')
+        self.assertEqual(ask('phome/house.md#the-roof'), '/n/home/house.md#h-the-roof')
+        for t in ('phouse.md', 'p../../etc/x.md', 'p.private/p.md', 'pimg/pic.png', 'wnothing', 'w', 'p'):
+            self.assertIsNone(ask(t), t)
+
+    def test_a_nasty_page_is_quick(self):
+        start = time.monotonic()
+        for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, 'https://a' + ')' * 9000, '<div>' * 4000):
+            self.body(text)
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_footnotes(self):
         title, _, body = self.f.render('home/house.md')
         self.assertEqual(title, 'My house')
         self.assertIn('Lease, 2026</a>', body.split('id="footnotes"')[1])
-        self.assertNotIn('footnote', self.f.peek('home/house.md'))
+        self.assertNotIn('footnote', pages.peek(self.f, 'home/house.md'))
         body = self.body('One.[^x] Two.^[See `a]b` and [w](https://e.org).]\n\n[^x]: Named.')
         self.assertIn('Named.', body)
         self.assertIn('<code>a]b</code>', body)
@@ -78,10 +108,10 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.f.search('private') + self.f.search(' '), [])
         self.assertEqual([x['path'] for x in self.f.links_to('home/house.md')], ['a.md'])
         self.assertEqual([x['path'] for x in self.f.links_to('papers/lease.md')], ['a.md', 'home/house.md'])
-        self.assertIn('My house', self.f.home('n'))
+        self.assertIn('My house', pages.home(self.f, 'n'))
         self.body('# Own title\n\nText.')
-        self.assertEqual(self.f.peek('a.md').count('<h1'), 1)
-        self.assertEqual(self.f.peek('home/house.md').count('<h1'), 1)
+        self.assertEqual(pages.peek(self.f, 'a.md').count('<h1'), 1)
+        self.assertEqual(pages.peek(self.f, 'home/house.md').count('<h1'), 1)
 
     def test_what_is_never_shown(self):
         for p in ('.env', '.git/x.md', '.private/p.md', 'keys.json', 'app.py', '../etc/passwd', 'home/../.private/p.md', '/etc/hosts', 'node_modules/m/README.md'):
@@ -96,12 +126,12 @@ class Pages(unittest.TestCase):
         self.assertIn('.claude/skills/s/SKILL.md', self.f.docs())
 
     def refused(self, status, do, *args):
-        with self.assertRaises(reader.Refused) as no:
+        with self.assertRaises(vault.Refused) as no:
             do(*args)
         self.assertEqual(no.exception.status, status, no.exception)
 
     def kept(self):
-        return sorted(pathlib.Path(reader.HOME, 'before/n/home/house.md').iterdir())
+        return sorted(pathlib.Path(vault.HOME, 'before/n/home/house.md').iterdir())
 
     def test_saving(self):
         path = pathlib.Path(self.root, 'home/house.md')
@@ -125,7 +155,7 @@ class Pages(unittest.TestCase):
         # Every text that was replaced is still there, the first one too.
         self.assertEqual([p.read_bytes() for p in self.kept()], [first, b'Changed by something else'])
         os.utime(self.kept()[0], (0, 0))
-        reader.forget_old()
+        vault.forget_old()
         self.assertEqual(len(self.kept()), 1)
 
     def test_a_save_keeps_the_kind_of_line_ending(self):
@@ -140,8 +170,8 @@ class Pages(unittest.TestCase):
             self.refused(415, self.f.source, 'a.md')
 
     def test_a_failed_save_puts_the_file_back(self):
-        opened, real = self.f.source('home/house.md'), reader.write
-        self.addCleanup(setattr, reader, 'write', real)
+        opened, real = self.f.source('home/house.md'), vault.write
+        self.addCleanup(setattr, vault, 'write', real)
         calls = []
 
         def broken(path, data, mode):
@@ -150,7 +180,7 @@ class Pages(unittest.TestCase):
                 real(path, data[:3], mode)
                 raise OSError(28, 'No space left on device')
             real(path, data, mode)
-        reader.write = broken
+        vault.write = broken
         self.refused(500, self.f.save, 'home/house.md', 'New text', opened['version'])
         self.assertEqual(self.f.source('home/house.md')['text'], opened['text'])
 
@@ -158,12 +188,12 @@ class Pages(unittest.TestCase):
         write(self.root, {'.vault-editor.json': '{"readOnly": ["papers/", "README.md"]}'})
         for p in ('papers/lease.md', 'README.md'):
             self.refused(403, self.f.source, p)
-            self.refused(403, self.f.save, p, 'x', reader.version(b'x'))
-            self.assertNotIn('id=edit', self.f.page(p, 'n'))
-        self.assertIn('id=edit', self.f.page('home/README.md', 'n'))
-        self.assertIn('Read-only', self.f.page('README.md', 'n'))
+            self.refused(403, self.f.save, p, 'x', vault.version(b'x'))
+            self.assertNotIn('id=edit', pages.page(self.f, p, 'n'))
+        self.assertIn('id=edit', pages.page(self.f, 'home/README.md', 'n'))
+        self.assertIn('Read-only', pages.page(self.f, 'README.md', 'n'))
         # The same page opened through a folder inside this one is still read-only.
-        self.refused(403, reader.Folder('p', self.root + '/papers').source, 'lease.md')
+        self.refused(403, vault.Folder('p', self.root + '/papers').source, 'lease.md')
         self.refused(403, self.f.source, 'img/pic.png')
         # A mistake in the settings locks everything, never the other way round.
         for bad in ('{', '[]', '{"readOnly": "papers"}', '{"readonly": ["papers"]}', '{"readOnly": ["papers/*"]}', '{"readOnly": ["paper"]}', '{"readOnly": [""]}'):
@@ -214,10 +244,10 @@ class Running(unittest.TestCase):
             except OSError:
                 pass
         one, two = (json.loads(self.open(f'{self.tmp}/{n}/notes').stdout) for n in ('one', 'two'))
-        self.assertEqual(one['name'], 'notes')
-        self.assertNotEqual(one['name'], two['name'])  # the same folder name in two places
+        self.assertTrue(one['url'].endswith('/notes/'))
+        self.assertNotEqual(one['url'], two['url'])  # the same folder name in two places
         self.assertEqual(json.loads(self.open(f'{self.tmp}/two/notes').stdout), two)
-        path = lambda f: '/' + f['name'] + '/'
+        path = lambda f: f['url'].split(str(PORT))[1]
         self.assertIn('first', self.get(path(one) + 'a.md')[1])
         status, text, headers = self.get(path(two) + 'a.md')
         self.assertIn('second', text)
@@ -246,8 +276,22 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(save, new)[0], 200)
         self.assertEqual(file.read_text(), 'saved')
         self.assertEqual(self.post(save, new)[0], 409)
-        self.assertNotEqual(self.open('/').returncode, 0)
-        self.assertNotEqual(self.open(os.path.expanduser('~')).returncode, 0)
+        self.assertEqual(json.loads(self.get(path(one) + '_find?at=&t=pa.md&t=wA&t=wb')[1]), [path(one) + 'a.md', path(one) + 'a.md', None])
+
+    def test_which_folder_opens(self):
+        home = self.tmp + '/home'
+        write(home, {'.git/x': '', 'notes/deep/a.md': 'x', 'work/.git/x': '', 'work/docs/a.md': 'x'})
+        self.env['HOME'] = home
+        self.addCleanup(self.stop)
+        for path, root, at in (('work/docs', 'work', 'docs'), ('work', 'work', ''), ('notes/deep', 'notes/deep', '')):
+            got = json.loads(self.open(f'{home}/{path}').stdout)
+            self.assertEqual((got['root'], got['at']), (f'{home}/{root}', at))
+        for path in ('/', home, self.tmp, home + '/nothing'):
+            self.assertEqual(self.open(path).returncode, reader.NOT_A_PROJECT, path)
+
+    def stop(self):
+        pathlib.Path(self.tmp, 'state/reader').write_text('another')
+        time.sleep(1.5)
 
     def test_a_newer_copy_takes_over(self):
         write(self.tmp, {'one/notes/a.md': 'x'})
@@ -259,9 +303,8 @@ class Running(unittest.TestCase):
         self.assertEqual(made.returncode, 0, made.stderr)
         self.assertEqual(server.wait(5), 0)
         now = self.get('/')[2]['Server']
-        pathlib.Path(self.tmp, 'state/reader').write_text('gone')  # and the new one quits the same way
         self.assertIn(reader.Handler.server_version, now)
-        time.sleep(1.5)
+        self.stop()
 
     def test_the_port_is_taken(self):
         with socket.socket() as s:
