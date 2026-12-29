@@ -22,12 +22,12 @@ test('everything else is left alone', () => {
 })
 
 const AT = 'http://localhost:8795/v/'
-type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[] }
+type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[]; isUp: boolean }
 function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
-  const seen: Ran = { ran: [], toasts: [], posted: [], comments: [] }
+  const seen: Ran = { ran: [], toasts: [], posted: [], comments: [], isUp }
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('http.fetch', (_: any, e: any) => {
-    if (!isUp) throw new Error('refused')
+    if (!seen.isUp) throw new Error('refused')
     if (e.url.endsWith('_comments')) {
       if ((e.init ?? e).body) seen.posted.push([(e.init ?? e).headers.Origin, JSON.parse((e.init ?? e).body)])
       return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ comments: seen.comments, text: 'the comments', missing: ['9'] }) } }
@@ -109,4 +109,16 @@ test('Claude is told why the comments cannot be read', async ($, on) => {
   await $.session.start({ cwd: '/v', surface: 'desktop', isInteractive: true })
   const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
   expect(JSON.stringify(read)).toContain('There may be some')
+})
+
+test('a reader that came back is used at once', async ($, on) => {
+  mock.clock(on)
+  const seen = world(on, { isUp: false })
+  on('tool.register', (_: any, e: any) => ({ value: { tool: `mcp__vault-editor__${e.name}` } }))
+  await $.session.start({ cwd: '/v/garden', surface: 'desktop', isInteractive: true })
+  await new Promise(done => setTimeout(done, 200))
+  seen.isUp = true
+  seen.comments = [{ id: '1', path: 'a.md', note: 'x' }]
+  const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
+  expect(read.result).toContain('the comments')
 })

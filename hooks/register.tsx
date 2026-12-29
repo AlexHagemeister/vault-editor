@@ -44,8 +44,11 @@ async function answers($: EngineInterface, url: string): Promise<boolean> {
   }
 }
 
+/** How often it may still try to start the reader, and whether this is a folder that never opens. */
+type Tries = { left: number; isNever?: true }
+
 /** Ask the reader whether it is up, and open the session's folder in it (which starts it) when it isn't. */
-async function check($: EngineInterface, cwd: string, tries: { left: number }): Promise<void> {
+async function check($: EngineInterface, cwd: string, tries: Tries): Promise<void> {
   const at = await read($, folder)
   let up = at !== null && (await answers($, at.url))
   if (!up && tries.left > 0) {
@@ -54,6 +57,7 @@ async function check($: EngineInterface, cwd: string, tries: { left: number }): 
       const r = await $.process.run(['python3', `${$.plugin.root}/server/reader.py`, 'open', cwd], { timeoutMs: 20_000 })
       if (r.exitCode === NOT_A_PROJECT) {
         tries.left = 0
+        tries.isNever = true
         return
       }
       if (r.exitCode !== 0) throw new Error(r.stderr.trim())
@@ -90,12 +94,12 @@ async function comments($: EngineInterface, url: string): Promise<{ open: Commen
 }
 
 /** The session's folder in the reader, which is started again if it isn't up. Throws what to tell the model. */
-async function ready($: EngineInterface, here: { cwd: string; tries: { left: number } }): Promise<{ at: string; url: string }> {
+async function ready($: EngineInterface, here: { cwd: string; tries: Tries }): Promise<{ at: string; url: string }> {
   const now = await read($, folder)
-  if (now === null || !(await answers($, now.url))) {
-    here.tries.left = Math.max(here.tries.left, 1)
-    await check($, here.cwd, here.tries)
-  }
+  if (now !== null && (await answers($, now.url))) return now
+  if (here.tries.isNever) throw new Error('Vault Editor doesn\u2019t open this folder, such as the home folder, so it has no comments. Start the session in the notes\u2019 own folder.')
+  here.tries.left = Math.max(here.tries.left, 1)
+  await check($, here.cwd, here.tries)
   const at = await read($, folder)
   if (at !== null && (await read($, isUp))) return at
   throw new Error('Vault Editor\u2019s page reader isn\u2019t running for this folder, so the comments can\u2019t be reached. There may be some. Its README says how to see why.')
@@ -107,7 +111,7 @@ const AFTER = 'Do what each comment asks. Then call answer_comments with what yo
 export const register: Register = on => {
   // Which open comments this session has been told about.
   const told = new Set<string>()
-  const here = { cwd: '', tries: { left: TRIES } }
+  const here: { cwd: string; tries: Tries } = { cwd: '', tries: { left: TRIES } }
   const said = (err: unknown): { deny: string } => ({ deny: err instanceof Error ? err.message : String(err) })
   on('session.start', async ($, e, next) => {
     const started = await next(e)
