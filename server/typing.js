@@ -1039,11 +1039,12 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     get cursor() { return view.state.selection.main.head },
     set cursor(at) { view.dispatch({ selection: { anchor: at } }) },
     focus: () => view.contentDOM.focus({ preventScroll: true }),
-    /** Scrolls so that the text at `at` is `y` pixels down the window. */
-    pin(at, y) {
+    /** Scrolls so that the text at `at` is `y` pixels down the window. When it is in a drawn piece, `inPiece` says where in that. */
+    pin(at, y, inPiece = () => null) {
+      const drawn = view.state.field(looks, false)?.items.find(i => i.piece && i.isBlock && i.from <= at && at <= i.to)
       for (let n = 0; n < 6; n++) {
-        const box = view.coordsAtPos(at, 1)
-        const off = (box ? box.top : view.documentTop + view.lineBlockAt(at).top) - y
+        const piece = drawn && [...view.contentDOM.querySelectorAll('div.piece')].find(e => view.posAtDOM(e) === drawn.from), box = view.coordsAtPos(at, 1)
+        const off = ((piece && inPiece(piece)) ?? box?.top ?? view.documentTop + view.lineBlockAt(at).top) - y
         if (Math.abs(off) < 1) break
         scrollBy(0, off)
         view.requestMeasure()
