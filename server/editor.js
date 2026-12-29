@@ -12,7 +12,7 @@ const hold = id => new Promise(answer => navigator.locks.request(`${base} draft 
   answer(lock !== null)
   return lock && new Promise(() => {})
 }))
-const LONGEST = 1_000_000  // letters. A longer page opens as plain text, which stays quick.
+const LONGEST = 600_000  // letters. A longer page opens as plain text, which stays quick.
 let editing = false
 
 async function ask(url, options) {

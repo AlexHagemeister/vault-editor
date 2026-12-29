@@ -264,15 +264,19 @@ def watch(server, was):
             os.execv(sys.executable, [sys.executable, SELF, 'serve'])
 
 
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64  # with the usual 5, a few pages opening at once lose some of their scripts
+
+
 def serve():
     was = edited()
     os.makedirs(HOME, mode=0o700, exist_ok=True)
     write(CHARGE, SELF.encode(), 'wb')
     try:
-        server = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+        server = Server(('127.0.0.1', PORT), Handler)
     except OSError as err:
         sys.exit(f'port {PORT} is taken: {err}')
-    server.daemon_threads = True
     forget_old()
     threading.Thread(target=watch, args=(server, was), daemon=True).start()
     server.serve_forever()

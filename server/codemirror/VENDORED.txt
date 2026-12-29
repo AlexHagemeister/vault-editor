@@ -1,10 +1,14 @@
 codemirror.js is one minified file made from these packages, all MIT, see LICENSE. Nothing in them was changed.
 
 @codemirror/autocomplete 6.20.4   @codemirror/commands 6.11.2     @codemirror/language 6.13.1
-@codemirror/search 6.7.3          @codemirror/state 6.7.6         @codemirror/view 6.44.5
+@codemirror/search 6.7.3          @codemirror/state 6.7.6         @codemirror/view 6.43.15
 @codemirror/streamparser 6.0.0    @lezer/common 1.5.7             @lezer/highlight 1.2.5
 @lezer/lr 1.4.14                  @lezer/markdown 1.8.3           @marijn/find-cluster-break 1.0.4
 crelt 1.0.7                       style-mod 4.1.5                 w3c-keyname 2.2.8
+
+Keep @codemirror/view at 6.43.15 until this is fixed: 6.44.3 to 6.44.5 (the newest on 2026-12-29) lose the end of a line
+after a drawn block when someone types over a selection of several lines. To check a newer one, open a page with
+"ab", "cd", an empty line, "***" and "text", select from a to c, and type. "***" and "text" must stay two lines.
 
 Made with esbuild 0.28.2 from build/codemirror/entry.js, which lists what server/typing.js uses.
 To rebuild it, for example with newer versions in build/codemirror/package.json (needs node, which people

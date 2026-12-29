@@ -74,8 +74,10 @@ class Shown extends CM.WidgetType {
   get estimatedHeight() { return this.height }
 }
 const { Decoration } = CM
-const hide = Decoration.replace({})
-const faint = Decoration.mark({ class: 'mk' })
+/** Over nothing at all there is nothing to draw, and CodeMirror won't have it. `settle` leaves the nulls out. */
+const orNothing = decoration => ({ range: (from, to) => (to > from ? decoration.range(from, to) : null) })
+const hide = orNothing(Decoration.replace({}))
+const faint = orNothing(Decoration.mark({ class: 'mk' }))
 const instead = (key, make) => Decoration.replace({ widget: new Shown(key, make) })
 const space = instead('space', () => el('span', { textContent: ' ' }))
 const arrow = instead('arrow', () => el('span', { textContent: ' > ' }))
@@ -390,7 +392,7 @@ function readPage(state, { gaps, drawn, above }) {
       eachLine(from, to, l => always.push(styled('h' + heading[2], style).range(l.from)))
       const marks = node.getChildren('HeaderMark')
       if (heading[1] === 'Setext') {
-        const over = line(marks[0].from - 1).to
+        const over = line(marks[0].from).from - 1
         item.off.push(hide.range(over, line(to).to))
         item.on.push(faint.range(marks[0].from, marks[0].to))
         return inline(node, from, over)
@@ -524,13 +526,25 @@ const isCode = (state, pos) => { for (let n = CM.syntaxTree(state).resolveInner(
 /** Enter goes on with a list or a quote, and ends it on an empty item. */
 function onEnter({ state, dispatch }) {
   const { from, to } = state.selection.main, line = state.doc.lineAt(from), m = MARKER.exec(line.text) ?? /^([ \t]*(?:>[ \t]?)+)/.exec(line.text)
-  if (!m || from < line.from + m[0].length || isCode(state, from)) return false
+  const inCode = isCode(state, from), isIn = m && from >= line.from + m[0].length && !inCode
   const done = spec => { dispatch(state.update({ ...spec, scrollIntoView: true, userEvent: 'input' })); return true }
+  if (!isIn) {
+    // Only what was typed: the usual Enter also takes away spaces after the cursor, and two of them mean a break.
+    const insert = '\n' + (inCode ? /^[ \t]*/.exec(line.text)[0].slice(0, from - line.from) : '')
+    return done({ changes: { from, to, insert }, selection: { anchor: from + insert.length } })
+  }
   const isEmpty = from === to && !line.text.slice(m[0].length).trim()
   if (isEmpty && m[5] && /^[ \t]+$/.test(m[1])) return CM.indentLess({ state, dispatch })
   if (isEmpty) return done({ changes: { from: line.from, to: line.to }, selection: { anchor: line.from } })
   const next = m[1] + (m[2] ?? (m[3] ? +m[3] + 1 + m[4] : '')) + (m[5] ?? '') + (m[6] ? '[ ] ' : '')
   return done({ changes: { from, to, insert: '\n' + next }, selection: { anchor: from + 1 + next.length } })
+}
+/** Backspace right after a list's marker takes the whole marker. Anywhere else it takes one letter. */
+function onBackspace(view) {
+  const { main } = view.state.selection, line = view.state.doc.lineAt(main.head), m = MARKER.exec(line.text)
+  if (!main.empty || !m || main.head !== line.from + m[0].length || isCode(view.state, main.head)) return CM.deleteCharBackwardStrict(view)
+  view.dispatch({ changes: { from: line.from + m[1].length, to: main.head }, userEvent: 'delete.backward' })
+  return true
 }
 /** Tab moves an item of a list in, and is a tab anywhere else. */
 const onTab = view => (MARKER.test(view.state.doc.lineAt(view.state.selection.main.head).text) && !isCode(view.state, view.state.selection.main.head) ? CM.indentMore : CM.insertTab)(view)
@@ -604,13 +618,13 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const on = new Set()
     if (was.isAwake) for (const item of was.items) if (touches(item, state)) on.add(item)
     if (was.set && on.size === was.on.size && [...on].every(i => was.on.has(i))) return was
-    const ranges = [...was.always], isEmpty = r => r.from === r.to && (r.value === hide || r.value === faint)
+    const ranges = [...was.always]
     for (const item of was.items) {
       let w = item.within
       while (w && on.has(w)) w = w.within
       if (!w) ranges.push(...(on.has(item) ? item.on : item.off))
     }
-    return { ...was, on, set: Decoration.set(ranges.filter(r => !isEmpty(r)), true) }
+    return { ...was, on, set: Decoration.set(ranges.filter(Boolean), true) }
   }
   /** A slip in how something is drawn must not keep anyone from typing. Then the text shows as written. */
   function read(state) {
@@ -666,10 +680,10 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       CM.autocompletion({ override: [offerPages], icons: false }),
       EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'on', 'aria-label': 'The page\u2019s text' }),
       CM.keymap.of([
-        { key: 'Enter', run: onEnter }, { key: 'Tab', run: onTab }, { key: 'Shift-Tab', run: onShiftTab },
+        { key: 'Enter', run: onEnter }, { key: 'Backspace', run: onBackspace }, { key: 'Tab', run: onTab }, { key: 'Shift-Tab', run: onShiftTab },
         { key: 'ArrowDown', run: into(true) }, { key: 'ArrowUp', run: into(false) },
         { key: 'Mod-b', run: around('**') }, { key: 'Mod-i', run: around('*') },
-        ...CM.searchKeymap.filter(k => /^(Mod-f|Mod-g|F3|Escape)$/.test(k.key)), ...CM.historyKeymap, ...CM.defaultKeymap,
+        ...CM.searchKeymap.filter(k => /^(Mod-f|Mod-g|F3|Escape)$/.test(k.key)), ...CM.historyKeymap, ...CM.defaultKeymap.filter(k => k.key !== 'Mod-Alt-\\'),  // which would change the indent of what is selected
       ]),
       EditorView.updateListener.of(u => { if (u.docChanged) { hideCard(); changed() } }),
       mode.of(look(true)),
@@ -707,6 +721,20 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     if (hasTouched || e.metaKey && e.key !== 'v' || /^(Meta|Control|Shift|Alt|CapsLock)$/.test(e.key)) return
     hasTouched = true
     view.dispatch({ effects: wake.of(null) })
+  }, true)
+  // Typing over a selection is done in the text. Left to the browser, it changes what is drawn, and from that the text
+  // can't always be told: the selection may begin or end in something that shows otherwise.
+  view.contentDOM.addEventListener('beforeinput', e => {
+    const { state } = view
+    if (e.inputType !== 'insertText' || !e.data || e.isComposing || state.selection.main.empty || state.readOnly) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    view.dispatch(state.replaceSelection(e.data), { scrollIntoView: true, userEvent: 'input.type' })
+  }, true)
+  // The same for letters made of several keys, and for dictation, which can't be stopped: what is selected goes first.
+  view.contentDOM.addEventListener('compositionstart', () => {
+    const { state } = view
+    if (!state.selection.main.empty && !state.readOnly) view.dispatch(state.replaceSelection(''), { userEvent: 'input.type' })
   }, true)
   const isPiece = e => e.target.closest('.piece')
   view.dom.addEventListener('mousedown', e => {
