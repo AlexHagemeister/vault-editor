@@ -60,8 +60,11 @@ def title_of(props, text, rel):
     m = re.search(r'''^title:\s*(["']?)(.*?)\1\s*$''', props, re.M)
     if m and m[2]:
         return m[2]
-    first = re.match(r'(?:[^\S\n]*(?:\([^\s()]+\)=[ \t]*|\+\+\+.*|%.*)?\n)*[^\S\n]*#[ \t]+(.+)', text)  # MyST has labels and comments before it
-    return first and plain(first[1]) or bare(os.path.basename(rel))
+    first = re.match(r'((?:[^\S\n]*(?:\([^\s()]+\)=[ \t]*|\+\+\+.*|%.*)?\n)*)[^\S\n]*#[ \t]+(.+)', text)
+    # MyST may have labels and comments before it.
+    if first and first[1].strip() and myst.is_myst(text) != 'blocks':
+        first = None
+    return first and plain(first[2]) or bare(os.path.basename(rel))
 
 
 def plain(text):

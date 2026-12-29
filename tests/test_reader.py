@@ -143,6 +143,11 @@ class Pages(unittest.TestCase):
         self.assertEqual(vault.title_of('', '\n# Two *big* [[x|words]]\n', 'a/three.md'), 'Two big words')
         self.assertEqual(vault.title_of('', 'Text\n# Two', 'a/three.md'), 'three')
         self.assertEqual(vault.title_of('', '#tag', 'a/three.md'), 'three')
+        # Labels, comments and cuts hide on a page with MyST blocks, so a heading below them is what it opens with. Elsewhere they are words.
+        self.assertEqual(vault.title_of('', '% note\n+++\n\n(a)=\n# Two', 'a/three.md'), 'Two')
+        self.assertEqual(vault.title_of('', '% note\n# Two\n\n:::{note}\nx\n:::', 'a/three.md'), 'Two')
+        for text in ('% note\n# Two', '+++\nx\n+++\n# Two', '+++\n\n# Two', '% note\n# Two {ref}`a`'):
+            self.assertEqual(vault.title_of('', text, 'a/three.md'), 'three')
 
     def test_stamp(self):
         write(self.root, {'host.md': '![[guest]] and\n\n![[guest]]\n\n[[later]]', 'guest.md': 'old'})
