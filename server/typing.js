@@ -34,7 +34,7 @@ const CUT = /^ {0,3}\+\+\+(?:[ \t][^\n]*)?$/
 const START = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*/
 const MAYBE = /(?::::|```|~~~)[ \t]*\{|\)=|\}`|\[\]\(#/
 const IN_LINE = /\{(?:ref|numref|eq|doc|download|button|term|abbr|abbreviation|math|sub|subscript|sup|superscript|kbd|keyboard|u|underline|del|delete|sc|smallcaps)\}`+[^`]|\[\]\(#/
-const CODE_IN_LINE = /(\{[\w:-]+\})?(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g
+const CODE_IN_LINE = /(\{[\w:-]+\})?(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g
 const ITEM = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)/
 const UNREAD = /^(?:([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*)(?:[^]*?\n[ \t>]*\2[`~]*[ \t]*$|[^]*)|[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:<!--(?:[^]*?-->|[^]*)|%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$))/gm
 /** What a page has of MyST, by the same steps as is_myst in myst.py: 'blocks', only 'words', or ''. */
@@ -490,7 +490,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
       quiet.add(last.number + 1)
       end = doc.line(last.number + 1).to
     }
-    const nothing = new Shown('nothing', () => el('div', { className: 'piece' }), 0), item = add({ from: first.from, to: end, piece: true, isBlock: true })
+    const nothing = new Shown('nothing', () => el('div', { className: 'piece' }), 0), item = add({ from: first.from, to: end, piece: true, isBlock: true, isUnseen: true })
     item.off.push(Decoration.replace({ block: true, widget: nothing }).range(first.from, end))
     eachLine(from, to, l => item.on.push(faint.range(l.from, l.to)))
   }
@@ -808,7 +808,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
   }
 
   const redraw = StateEffect.define(), hold = StateEffect.define(), wake = StateEffect.define()
-  const touches = (item, state) => state.selection.ranges.some(r => [r.head, r.anchor].some(p => p >= item.from && p <= item.to))
+  // What takes no space also shows when it is anywhere in what is selected, or it could be deleted unseen.
+  const touches = (item, state) => state.selection.ranges.some(r => [r.head, r.anchor].some(p => p >= item.from && p <= item.to) || (item.isUnseen && r.from < item.to && r.to > item.from))
   let hasTouched = false  // until the person does something, the page looks as it did
   /** Which items show as written: none until the page is awake, and the same ones while the mouse is down. */
   function settle(was, state) {

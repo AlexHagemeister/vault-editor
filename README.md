@@ -95,6 +95,8 @@ Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor 
 </tr>
 </table>
 
+**It reads MyST too,** the markdown of Jupyter Book and Curvenote. Figures, tables, notes, tabs, cards and cross-references are drawn while you read and while you edit, and "see Figure 3" takes you to Figure 3. It doesn't run code or build bibliographies.
+
 Find any page by its name or its text with <kbd>Cmd</kbd> <kbd>O</kbd>. Browse folders with <kbd>Cmd</kbd> <kbd>&#92;</kbd>. Light and dark follow your system. On Linux, use <kbd>Ctrl</kbd>.
 
 ## Edit
@@ -156,6 +158,8 @@ Claude reads your comments, makes the changes, and answers each one on the page.
 **You just want to read markdown properly.** Click any `.md` file Claude mentions, whether it's a plan, a spec or a README, and read it as a page. You don't need Obsidian.
 
 **Claude Code runs your second brain or LLM wiki.** Your links, callouts, embedded pages and previews work the way you're used to, and you can click through the whole vault without leaving the chat. I built Vault Editor to read my own, which Claude keeps with [exocortex](https://github.com/AlexHagemeister/exocortex).
+
+**You write technical docs with Claude.** Read a MyST draft as a page, mark it up, and fix it in place, without building the site.
 
 It works in terminal sessions too. There, pages open in your browser.
 

@@ -25,7 +25,7 @@ CUT = r'^ {0,3}\+\+\+(?:[ \t][^\n]*)?(?:\n|$)'
 # For `is_myst`: a quick look, signs of MyST within a line, code there with the role before it, and the start of a list's item or a footnote.
 MAYBE = re.compile(r'(?::::|```|~~~)[ \t]*\{|\)=|\}`|\[\]\(#')
 IN_LINE = re.compile(r'\{(?:' + ROLES.replace(' ', '|') + r')\}`+[^`]|\[\]\(#')
-CODE_IN_LINE = re.compile(r'(\{[\w:-]+\})?(`+)(?!`)[^\n]*?(?<!`)\2(?!`)')
+CODE_IN_LINE = re.compile(r'(\{[\w:-]+\})?(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)')
 ITEM = r'^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)'
 # Blocks of code, of which the first line stays since it may be MyST, and hidden text.
 UNREAD = re.compile(rf'^(?:({START}(`{{3,}}(?=[^`\n]*$)|~{{3,}})[^\n]*)(?:.*?\n[ \t>]*\2[`~]*[ \t]*$|.*)|{START}(?:<!--(?:.*?-->|.*)|%%(?:[^%]|%(?!%)){{0,50000}}?%%[ \t]*$))', re.M | re.S)

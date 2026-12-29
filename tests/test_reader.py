@@ -437,6 +437,12 @@ Second.
         self.refused(400, self.f.pieces, 'a.md', {'pieces': [], 'links': '', 'notes': [], 'page': 1})
         self.refused(400, self.f.pieces, 'a.md', {'pieces': [{'text': 'x', 'before': 0, 'at': -1}], 'links': '', 'notes': [], 'page': ''})
 
+    def test_many_backticks_are_quick(self):
+        start = time.monotonic()
+        for text in ('{ref}' + '`' * 40_000, '{ref}' + ' '.join('`' * n for n in range(1, 400))):
+            myst.is_myst(text)
+        self.assertLess(time.monotonic() - start, 3)
+
     def test_a_nasty_myst_page_is_quick_and_loses_nothing(self):
         start = time.monotonic()
         for text in (':::{note}\n' * 4000, ''.join(f'{":" * n}{{note}}\n' for n in range(300, 2, -1)) + 'word', '(a)=\n' * 5000, '{ref}`' * 9000, ':::{figure} a.png\nx\n:::\n' * 800,

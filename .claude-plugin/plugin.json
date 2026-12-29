@@ -1,7 +1,7 @@
 {
   "name": "vault-editor",
   "displayName": "Vault Editor",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "A better markdown viewer and editor for Claude Code Desktop. Obsidian-style pages beside your chat, for your vault, second brain, LLM wiki, or any markdown Claude writes.",
   "author": {
     "name": "Alex Hagemeister",
