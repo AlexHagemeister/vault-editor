@@ -84,6 +84,13 @@ const TAGS = Object.fromEntries(Object.entries({ StrongEmphasis: 'strong', Empha
 const MARKS = new Set(['EmphasisMark', 'StrikethroughMark', 'HighlightMark', 'CodeMark'])
 const isPicture = target => /\.(png|jpe?g|gif|webp|svg)$/i.test(target.trim())
 
+const pen = el('canvas').getContext('2d')
+/** How wide some text is on the page. */
+function widthOf(text) {
+  const { fontSize, fontFamily } = getComputedStyle(document.body)
+  pen.font = `${fontSize} ${fontFamily}`
+  return pen.measureText(text.replaceAll('\t', '    ')).width
+}
 /** The space above and below each kind of block, as the page's style has it. */
 function measureGaps() {
   const kinds = { p: 'p', ul: 'ul', blockquote: 'blockquote', pre: 'pre', hr: 'hr', table: 'table', callout: 'div', embed: 'div', formula: 'div', details: 'details' }
@@ -193,18 +200,20 @@ function readPage(state, { gaps, drawn, above }) {
       return e
     })
     item.off.push(Decoration.replace({ block: true, widget }).range(start, end))
-    if (isBelow) item.on.push(Decoration.widget({ block: true, side: 1, widget }).range(end))
+    // In the line, not a block after it: with one there, CodeMirror can lose the end of the line when someone types in it.
+    if (isBelow) item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + got.key, () => el('div', { className: 'piece under', innerHTML: got.html })) }).range(end))
     return item
   }
 
   // ---- Within a line ----
-  /** What is drawn over the text of one paragraph, heading or the like. `more` is what its later lines begin with. */
+  /** What is drawn over the text of one paragraph, heading or the like. `more` is what its later lines begin with, or null to
+   * leave the lines as they are. */
   function inline(node, from, to, within, more = /^\s*/) {
     let hasHtml = false, own = within
     node.cursor().iterate(n => { hasHtml ||= n.from >= from && /^(HTMLTag|Entity|Comment|ProcessingInstruction)$/.test(n.name) })
     const first = line(from), end = line(to)
     if (hasHtml) {
-      const got = ask(text.slice(from, to).split('\n').map((s, i) => (i ? s.replace(more, '') : s)).join('\n'), from)
+      const got = ask(text.slice(from, to).split('\n').map((s, i) => (i && more ? s.replace(more, '') : s)).join('\n'), from)
       own = add({ from, to, within, piece: true })
       if (got) own.off.push(instead('run ' + got.key, () => el('span', { className: 'piece', innerHTML: got.inside })).range(from, to))
     }
@@ -271,7 +280,8 @@ function readPage(state, { gaps, drawn, above }) {
         const widget = new Shown('in ' + got.key, () => el('span', { className: 'piece', innerHTML: got.inside }))
         item.off.push(Decoration.replace({ widget }).range(c.from, c.to))
         item.on.push(faint.range(c.from, c.to))
-        if (name !== 'Formula') item.on.push(Decoration.widget({ widget, side: 1 }).range(c.to))
+        // A picture stays, under its markdown.
+        if (name !== 'Formula') item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + got.key, () => el('span', { className: 'piece under', innerHTML: got.inside })) }).range(c.to))
         return
       }
       if (name === 'Link' || name === 'Autolink' || name === 'URL') {
@@ -296,11 +306,11 @@ function readPage(state, { gaps, drawn, above }) {
     else if (name && to - name[0].length === from) always.push(faint.range(from, to))
 
     // The page runs the lines of a paragraph together. While the cursor is in it, they are lines.
-    if (first.number === end.number) return
+    if (first.number === end.number || !more) return
     const lines = add({ from, to, within: own })
     for (let n = first.number; n < end.number; n++) {
       const l = doc.line(n), next = doc.line(n + 1), begins = Math.min(more.exec(next.text)[0].length, next.length)
-      if (begins) always.push(hide.range(next.from, next.from + begins))
+      if (begins) add({ from: next.from, to: next.from + begins - 1, within: own, off: [hide.range(next.from, next.from + begins)], on: [faint.range(next.from, next.from + begins)] })
       if (ends.has(n)) continue
       const spaces = /\s*$/.exec(l.text)[0].length
       lines.off.push(space.range(l.to - spaces, next.from + begins))
@@ -374,7 +384,7 @@ function readPage(state, { gaps, drawn, above }) {
       return
     }
     const heading = /^(ATX|Setext)Heading(\d)$/.exec(name)
-    if (heading && !/^\s*#+$/.test(text.slice(from, to))) {
+    if (heading && from === node.from && !/^\s*#+$/.test(text.slice(from, to))) {
       if (isFirst) place(from, to, gaps['h' + heading[2]])
       const item = add({ from: line(from).from, to: line(to).to })
       eachLine(from, to, l => always.push(styled('h' + heading[2], style).range(l.from)))
@@ -433,7 +443,7 @@ function readPage(state, { gaps, drawn, above }) {
       if (!isPlain) {
         const item = whole(from, to, depth, isCallout ? 'callout' : 'blockquote', isFirst ? ask(inner(from, to), from) : undefined, { look: 'quote' })
         for (const [a, b] of marks) item.on.push(faint.range(a, b))
-        for (const p of kids) inline(p, p.from, p.to, item, more)
+        for (const p of kids) inline(p, p.from, p.to, item, null)
         return
       }
       place(from, to, gaps.blockquote)
@@ -499,7 +509,8 @@ function readPage(state, { gaps, drawn, above }) {
       it.off.push(hide.range(l.from, begins), styled('li', `${style}; list-style-type: ${kind}${number === null ? '' : `; counter-set: list-item ${number}`}`).range(l.from))
     }
     it.to = begins - 1
-    it.on.push(Decoration.mark({ class: 'mk hang' }).range(l.from, begins), styled('in', style).range(l.from))
+    // As written, the marker hangs where the bullet was, so the words stay where they are.
+    it.on.push(faint.range(l.from, begins), styled('in', `${style}; text-indent: -${widthOf(text.slice(l.from, begins)).toFixed(1)}px`).range(l.from))
   }
   for (let n = tree.topNode.firstChild; n; n = n.nextSibling) block(n, 0)
   drawExtra(doc.length + 1, 0)
@@ -574,6 +585,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
   }
   const isWanting = state => { const { pieces, properties } = state.field(looks).wanted; return pieces.size > 0 || !!properties }
   function keep(key, html) {
+    if (html === null) return  // the reader couldn't, so it stays as it is written
     const t = el('template')
     t.innerHTML = html
     const only = t.content.children.length === 1 && t.content.firstElementChild
@@ -584,9 +596,10 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     })
   }
 
-  const redraw = StateEffect.define(), hold = StateEffect.define()
+  const redraw = StateEffect.define(), hold = StateEffect.define(), wake = StateEffect.define()
   const touches = (item, state) => state.selection.ranges.some(r => [r.head, r.anchor].some(p => p >= item.from && p <= item.to))
-  /** Which items show as written: none until the person does something, and the same ones while the mouse is down. */
+  let hasTouched = false  // until the person does something, the page looks as it did
+  /** Which items show as written: none until the page is awake, and the same ones while the mouse is down. */
   function settle(was, state) {
     const on = new Set()
     if (was.isAwake) for (const item of was.items) if (touches(item, state)) on.add(item)
@@ -599,14 +612,21 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     }
     return { ...was, on, set: Decoration.set(ranges.filter(r => !isEmpty(r)), true) }
   }
+  /** A slip in how something is drawn must not keep anyone from typing. Then the text shows as written. */
+  function read(state) {
+    try { return readPage(state, shared) } catch (err) {
+      console.error(err)
+      return { items: [], always: [], wanted: { pieces: new Map(), properties: null, notes: [], links: '' }, tree: CM.syntaxTree(state) }
+    }
+  }
   const looks = StateField.define({
-    create: state => settle({ ...readPage(state, shared), isAwake: false, isHeld: false, on: new Set() }, state),
+    create: state => settle({ ...read(state), isAwake: hasTouched, isHeld: false, on: new Set() }, state),
     update(was, tr) {
       let now = was
       const isNew = tr.docChanged || tr.effects.some(e => e.is(redraw)) || CM.syntaxTree(tr.state) !== was.tree
       for (const e of tr.effects) if (e.is(hold)) now = { ...now, isHeld: e.value }
-      if (!now.isAwake && (tr.isUserEvent('select') || tr.isUserEvent('input') || tr.isUserEvent('delete') || tr.isUserEvent('undo'))) now = { ...now, isAwake: true }
-      if (isNew) now = { ...now, ...readPage(tr.state, shared), on: new Set(), set: null }
+      if (!now.isAwake && (tr.isUserEvent('select') || tr.isUserEvent('input') || tr.effects.some(e => e.is(wake)))) now = { ...now, isAwake: true }
+      if (isNew) now = { ...now, ...read(tr.state), on: new Set(), set: null }
       return (now === was && !tr.selection) || (now.isHeld && !isNew) ? now : settle(now, tr.state)
     },
     provide: f => [EditorView.decorations.from(f, v => v.set)],
@@ -641,7 +661,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     doc: text,
     extensions: [
       language, CM.history(), CM.indentUnit.of(unit), EditorState.tabSize.of(4), EditorView.lineWrapping, lock.of([]),
-      CM.search({ top: true }), CM.panels({ topContainer: panel }),
+      CM.search({ top: true, scrollToMatch: range => EditorView.scrollIntoView(range, { y: 'center' }) }),
+      EditorView.scrollMargins.of(() => ({ top: 52, bottom: 24 })),  // the bar covers the top CM.panels({ topContainer: panel }),
       CM.autocompletion({ override: [offerPages], icons: false }),
       EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'on', 'aria-label': 'The page\u2019s text' }),
       CM.keymap.of([
@@ -681,6 +702,12 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     view.dispatch({ selection: { anchor: to }, userEvent: 'select.pointer' })
     view.focus()
   }
+  // Before the key does anything, or it would be typed into something that is only drawn.
+  for (const kind of ['keydown', 'beforeinput', 'paste', 'compositionstart']) view.contentDOM.addEventListener(kind, e => {
+    if (hasTouched || e.metaKey && e.key !== 'v' || /^(Meta|Control|Shift|Alt|CapsLock)$/.test(e.key)) return
+    hasTouched = true
+    view.dispatch({ effects: wake.of(null) })
+  }, true)
   const isPiece = e => e.target.closest('.piece')
   view.dom.addEventListener('mousedown', e => {
     if (e.button || plain || !view.contentDOM.contains(e.target)) return
@@ -753,6 +780,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     get top() { return view.posAtCoords({ x: view.contentDOM.getBoundingClientRect().left + 2, y: 60 }, false) },
     /** To the plain text, or back. The text, the cursor and the undo steps are the same ones. */
     async toggle() {
+      hasTouched = true
       const at = this.heightOf(this.cursor) === null ? this.top : this.cursor, y = this.heightOf(at) ?? 60
       if (plain) {
         const next = view.state.update({ effects: mode.reconfigure([look(false), rich]) }).state

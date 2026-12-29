@@ -408,7 +408,13 @@ class Folder:
         except (KeyError, TypeError):
             raise Refused(400, 'Those weren\u2019t parts of a page.')
         draw = self.drawer(rel, (rel,), self.fresh())
-        return [piece(draw, text, links, notes, before) for text, before in some]
+
+        def one(text, before):
+            try:
+                return piece(draw, text, links, notes, before)
+            except Exception:  # one part that can't be drawn stays as it is written, and the others show
+                return None
+        return [one(*p) for p in some]
 
     def search(self, query, limit=30):
         """Pages whose text holds every word of the query, the likeliest first."""

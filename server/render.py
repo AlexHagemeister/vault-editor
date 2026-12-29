@@ -340,5 +340,6 @@ def piece(draw, text, links='', notes=(), before=0):
     """Part of a page as the whole page would show it, for the editor. `links` are the page's named links, [name]: address.
     `notes` are the names of its footnotes in the order they are numbered, and `before` how many of them come before this part."""
     names = [f'\0{i}' if n is None else unikey(n) for i, n in enumerate(notes)]
-    env = {'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': names[:before]}
+    earlier = names[:before]
+    env = {'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(f'{text}\n\n{links}', env).split('<section id="footnotes"')[0])

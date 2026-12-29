@@ -194,6 +194,48 @@ class Pages(unittest.TestCase):
         for bad in ('<script', '<img', '<iframe', '<meta', 'onclick', 'onerror', 'href="javascript', 'href="jav', 'id="tray"', '<svg', '<p style', 'class="pg"'):
             self.assertNotIn(bad, body, bad)
 
+    def draw(self, *texts, links='', notes=(), before=0):
+        return self.f.pieces('a.md', {'pieces': [{'text': t, 'before': before} for t in texts], 'links': links, 'notes': list(notes)})
+
+    def test_parts_for_the_editor(self):
+        """A part looks the same as in the whole page."""
+        whole = self.body('> [!tip] See [[house|h]]\n> $x$\n\n![[house]]\n\n| a |\n|---|\n| ![[pic.png|30]] |\n\n$$\nx\n$$')
+        for part in self.draw('> [!tip] See [[house|h]]\n> $x$', '![[house]]', '| a |\n|---|\n| ![[pic.png|30]] |', '$$\nx\n$$'):
+            self.assertIn(part.strip(), whole)
+        self.assertEqual(self.draw('## Find\n\nx ^abc'), ['<h2>Find</h2>\n<p>x</p>\n'])  # no ids, which the whole page may have too
+        # Footnotes keep their numbers, and named links their addresses.
+        part, = self.draw('One[^b] two^[in line] three[^a] four[^no]', notes=['A', 'B', None], before=2)
+        self.assertEqual(re.findall('<sup>(\\d)', part), ['2', '3', '1'])
+        self.assertTrue('[^no]' in part and 'id="footnotes"' not in part)
+        self.assertIn('href="/n/home/house.md">x</a>', self.draw('[x][y]', links='[y]: home/house.md\n')[0])
+        # Drawing a part leaves what the page is known to be made of alone.
+        stamp = self.f.stamp('a.md')
+        self.draw('![[lease]]')
+        self.assertEqual(stamp, self.f.stamp('a.md'))
+        for bad in ([], {}, {'pieces': [{}], 'links': '', 'notes': []}, {'pieces': [], 'links': 1, 'notes': []}, {'pieces': [], 'links': '', 'notes': [1]},
+                    {'pieces': [{'text': 'x', 'before': '1'}], 'links': '', 'notes': []}):
+            self.refused(400, self.f.pieces, 'a.md', bad)
+
+    def test_a_part_cannot_run_load_or_reach_anything(self):
+        write(self.root + '-other', {'s.md': 'hidden words', 's.png': 'x'})
+        self.addCleanup(shutil.rmtree, self.root + '-other')
+        out = '../' + os.path.basename(self.root) + '-other/s'
+        texts = ['<script>x()</script>', '<img src="https://e.org/t.png" onerror="x()">', '![r](https://e.org/t.png)', '[j](javascript:x)', '[j][k]', '<p onclick="x()" id="tools" style="position:fixed">p</p>',
+                 '> [!note"><img src=x onerror=x()>] t\n> <iframe src="https://e.org"></iframe>', '| <svg onload=x()> |\n|---|\n| ![r](https://e.org/t.png) |', r'$\text{<img src=x onerror=x()>} \href{javascript:x()}{a}$',
+                 f'![[{out}.png]]', f'![x]({out}.png)', f'![[{out}]]', f'[x]({out}.md)', '![x](/etc/x.png)', '![[.private/p]]', '![x](//e.org/x.png)', '</div></main><base href="https://e.org">']
+        for text, part in zip(texts, self.draw(*texts, links='[k]: javascript:x()\n')):
+            for bad in ('<script', '<img', '<iframe', '<svg', '<base', 'onclick=', 'style=', 'id=', 'hidden words', 'private</p>', '</main'):
+                self.assertNotIn(bad, part, text)
+            self.assertEqual(re.findall('href="(?!https://e.org/).*?"', part), [], text)
+        shown = pages.drawn(self.f, 'a.md', {'pieces': [], 'links': '', 'notes': [], 'properties': 'a: "<img src=x onerror=x()>"\nb: "[[.env]]"\nc: javascript:x()'})['properties']
+        self.assertTrue('<img' not in shown and 'href' not in shown)
+
+    def test_a_part_that_cannot_be_drawn_leaves_the_others(self):
+        real = vault.piece
+        self.addCleanup(setattr, vault, 'piece', real)
+        vault.piece = lambda draw, text, *more: 1 / 0 if text == 'bad' else real(draw, text, *more)
+        self.assertEqual(self.draw('bad', 'good'), [None, '<p>good</p>\n'])
+
     def test_html_that_is_fine_stays(self):
         # Pythons differ on what this is, a comment or an error. The rest of the page still shows.
         odd = self.body('<div><![foo bar</div>\n\nText')
@@ -412,7 +454,14 @@ class Running(unittest.TestCase):
         self.assertIn('first', self.get(path(one) + 'a.md')[1])
         status, text, headers = self.get(path(two) + 'a.md')
         self.assertIn('second', text)
-        self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
+        # The editor needs nothing more than this.
+        self.assertRegex(headers['Content-Security-Policy'], "^default-src 'none'; img-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "form-action 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-[0-9a-f]{24}'$")
+        for name in ('_typing.js', '_codemirror.js'):
+            self.assertEqual(self.get('/' + name)[0], 200)
+            self.assertNotIn(name, text)  # only for those who edit
+        for name in ('_codemirror/VENDORED.txt', '_vault.py', '_codemirror/codemirror.js'):
+            self.assertEqual(self.get('/' + name)[0], 404)
         self.assertEqual(self.get('/secret/s.md')[0], 404)
         # A website can't learn what exists by asking. Someone following a link gets the page.
         for there in ('a.md', 'nothing.md'):
@@ -439,6 +488,13 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(save, new)[0], 409)
         self.assertNotEqual(self.get(path(one) + '_stamp/a.md')[1], self.get(path(two) + '_stamp/a.md')[1])
         self.assertEqual(json.loads(self.get(path(one) + '_stamp/gone.md')[1])['stamp'], None)
+        # Drawing parts of a page changes nothing, and is only for the reader's own pages.
+        parts = {'pieces': [{'text': '**x**', 'before': 0}], 'links': '', 'notes': []}
+        self.assertEqual(json.loads(self.post(path(one) + '_draw/a.md', parts)[1])['pieces'], ['<p><strong>x</strong></p>\n'])
+        self.assertEqual(self.post(path(one) + '_draw/a.md', parts, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_draw/..%2f..%2fsecret/s.md', parts)[0], 404)
+        self.assertEqual(self.post(path(one) + '_draw/a.md', ['x'])[0], 400)
+        self.assertEqual(file.read_text(), 'saved')
         # Comments stay in their folder, and only the reader's own pages and programs here can leave them.
         note = {'put': [{'id': '1', 'path': 'a.md', 'raw': '', 'near': '', 'section': '', 'at': 0, 'note': 'Hello'}]}
         self.assertEqual(self.post(path(one) + '_comments', note, Origin='https://evil.example')[0], 403)
