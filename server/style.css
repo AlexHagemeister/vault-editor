@@ -44,20 +44,23 @@ ul.rows .path { display: block; }
 .callout[data-kind=danger] { --kind: #dc4b4b; }
 .callout[data-kind=example] { --kind: #9168dc; }
 .callout[data-kind=quote] { --kind: #8a8a8a; }
-.callout > .title { font-weight: 600; color: var(--kind); margin: .6em 0; }
+.callout > .title { font-weight: 600; color: color-mix(in srgb, var(--kind) 60%, var(--text)); margin: .6em 0; }
 .callout > p:not(.title), .callout > ul, .callout > ol { margin: .6em 0; }
 summary { cursor: pointer; }
 .embed { border-left: 3px solid var(--link); padding-left: 1rem; margin: 1.2em 0; }
 .embed > .path { margin: 0; }
 .embed h1, .embed h2, .embed h3 { margin-top: 1em; font-size: 1.15em; }
-.formula { overflow-x: auto; margin: 1.2em 0; text-align: center; }
-math { font-size: 1.08em; }
+.formula { overflow: auto hidden; margin: 1em 0; padding: .3em 0; text-align: center; }
+math { font-size: 1.08em; font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', math; }
 
 .fresh { animation: fresh 3.5s ease-out; border-radius: 4px; }
 @keyframes fresh { from, 30% { background-color: #ffd54a55; box-shadow: 0 0 0 .35rem #ffd54a55; } to { background-color: transparent; box-shadow: 0 0 0 .35rem transparent; } }
-@media (prefers-reduced-motion: reduce) { .fresh { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .fresh { animation: none; box-shadow: -.4rem 0 0 -.15rem #ffd54a; } }
+#news { position: fixed; z-index: 7; top: 3.2rem; left: 50%; transform: translateX(-50%); max-width: 90vw; background: var(--link); color: var(--bg); border-color: transparent; border-radius: 99px; box-shadow: 0 4px 16px #0004; }
+#news.gone { background: #b3372f; color: #fff; cursor: default; }
+.editing #news:not(.gone), .editing #contents { display: none; }
 table.props { border: 0; margin: .4em 0; }
-table.props th, table.props td { border: 0; padding: .1em 1.2em .1em 0; text-align: left; vertical-align: top; }
+table.props th, table.props td { overflow-wrap: anywhere; min-width: 4.5em; border: 0; padding: .1em 1.2em .1em 0; text-align: left; vertical-align: top; }
 table.props th { background: none; color: var(--faint); font-weight: normal; }
 
 /* the preview card */
@@ -81,7 +84,11 @@ table.props th { background: none; color: var(--faint); font-weight: normal; }
 #side summary:hover, #side a:hover { background: var(--on); text-decoration: none; }
 #side a.here { background: var(--on); color: var(--link); }
 @media (min-width: 900px) { .side main { margin-left: max(18rem, calc(50vw - 15rem)); margin-right: 1rem; } }
-@media (max-width: 899px) { .side #side { box-shadow: 0 0 40px #0006; } main { padding-top: 1rem; } }
+@media (max-width: 899px) { .side #side { box-shadow: 0 0 40px #0006; } main { padding-top: 1rem; } #bar, .side #bar { width: auto; right: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; } }
+
+#outline { position: fixed; z-index: 7; top: 2.7rem; left: .5rem; width: min(22rem, 92vw); max-height: 70vh; overflow: auto; padding: .4rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px #0004; font-size: 14px; line-height: 1.35; }
+#outline a { display: block; padding: .3em .6em; border-radius: 5px; color: var(--text); }
+#outline a:hover { background: var(--on); text-decoration: none; }
 
 /* the finder */
 #find { position: fixed; inset: 0; z-index: 20; background: #0005; }

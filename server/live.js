@@ -1,6 +1,6 @@
 // Keeps the page up with its file: when Claude or anything else changes it, the
-// new text is drawn in place and what changed is lit for a moment. Waits while
-// something is being written or selected. Also the button that opens the file in its app.
+// new text is drawn in place and what changed is lit once it is on screen. Waits while
+// something is being written or selected, and tells the editor when its file changes. Also the button that opens the file in its app.
 // Uses here, base, pathUrl and el from reader.js, isWriting's writer, drawMarks and
 // drawTray from comments.js, and ask, editing and editButton from editor.js.
 const LOOK_MS = 1500
@@ -25,42 +25,98 @@ function light(e, known) {
   if (known.has(lookOf(e))) return
   const rows = [...e.querySelectorAll(ROWS)], fresh = rows.filter(x => !known.has(lookOf(x)))
   const some = fresh.length && fresh.length < rows.length ? fresh.filter(x => !fresh.some(y => y !== x && x.contains(y))) : [e]
-  some.forEach(x => x.classList.add('fresh'))
+  for (const x of some) {
+    // Inside a closed box nothing can be seen, so the box is lit instead.
+    let shown = x
+    for (let d = x.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) if (!d.open) shown = d
+    unseen.add(shown)
+    watch.observe(shown)
+  }
 }
 
+// ---- Changes not seen yet: each is lit when it comes on screen, and a button leads to the ones that aren't ----
+const unseen = new Set()
+const news = el('button', { id: 'news', hidden: true })
+document.body.append(news)
+const watch = new IntersectionObserver(all => {
+  for (const { target, isIntersecting } of all) {
+    if (!isIntersecting) continue
+    target.classList.add('fresh')
+    watch.unobserve(target)
+    unseen.delete(target)
+  }
+  drawNews()
+})
+function tell(text, onclick, kind = '') {
+  news.textContent = text
+  news.onclick = onclick
+  news.className = kind
+  news.hidden = false
+}
+function drawNews() {
+  for (const e of unseen) if (!e.isConnected) { watch.unobserve(e); unseen.delete(e) }
+  if (news.className) return  // something more important is up
+  news.hidden = true
+  const at = [...unseen].map(e => [e.getBoundingClientRect(), e])
+  const below = at.filter(([r]) => r.top >= innerHeight), above = at.filter(([r]) => r.bottom <= 0)
+  const some = below.length ? below : above
+  if (!some.length) return
+  some.sort(([a], [b]) => (below.length ? a.top - b.top : b.top - a.top))
+  tell(`${some.length} change${some.length === 1 ? '' : 's'} ${below.length ? 'below \u2193' : 'above \u2191'}`,
+    () => some[0][1].scrollIntoView({ block: 'center' }))
+}
+addEventListener('scroll', () => { if (unseen.size) drawNews() }, { passive: true })
+
+/** Draws the page's new text. Blocks that are the same stay the same elements, so what is open or on screen stays so. */
 function redraw(fresh) {
   const was = blocks(article), now = blocks(fresh)
   const known = new Set(was.flatMap(e => [e, ...e.querySelectorAll(ROWS)]).map(lookOf))
-  let start = 0, end = 0
-  while (start < Math.min(was.length, now.length) && html(was[start]) === html(now[start])) start++
-  while (end < Math.min(was.length, now.length) - start && html(was.at(-1 - end)) === html(now.at(-1 - end))) end++
-  // What didn't change stays as it is, so the page doesn't jump.
-  const added = now.slice(start, now.length - end)
-  const next = was[was.length - end] ?? article.querySelector('.back')
-  was.slice(start, was.length - end).forEach(e => e.remove())
-  for (const e of added) {
-    light(e, known)
-    article.insertBefore(e, next ?? null)
+  const pool = Map.groupBy(was, html)
+  const next = now.map(e => pool.get(html(e))?.shift() ?? e)
+  const stays = new Set(next.filter(e => e.isConnected))
+  // A box the person opened or closed stays that way when its text changes.
+  const boxes = root => [...root.querySelectorAll('details')].map(d => [d.querySelector('summary')?.textContent, d])
+  const isOpenNow = new Map(boxes(article).map(([name, d]) => [name, d.open]))
+  for (const [name, d] of boxes(fresh)) d.open = isOpenNow.get(name) ?? d.open
+  // Hold the page still by the first block on screen that stays.
+  const anchor = was.find(e => stays.has(e) && e.getBoundingClientRect().bottom > 0), top = anchor?.getBoundingClientRect().top
+  const root = document.documentElement
+  root.style.overflowAnchor = 'none'  // or the browser does it too
+  was.filter(e => !stays.has(e)).forEach(e => e.remove())
+  let at = blocks(article)[0] ?? article.querySelector('.back')
+  for (const e of next) {
+    if (e === at) at = at.nextElementSibling
+    else article.insertBefore(e, at ?? null)
   }
+  if (anchor) scrollBy(0, anchor.getBoundingClientRect().top - top)
+  requestAnimationFrame(() => requestAnimationFrame(() => { root.style.overflowAnchor = '' }))
+  for (const e of next.filter(e => !stays.has(e))) light(e, known)
+  drawNews()
   drawMarks()
   drawTray()
 }
 
+const isSelecting = () => !getSelection().isCollapsed && article.contains(getSelection().anchorNode)
 async function keepUp() {
-  if (document.hidden || editing || writer || !getSelection().isCollapsed) return
+  if (document.hidden || writer) return
   const now = (await ask('/_stamp' + pathUrl(here))).stamp
+  if (now === null) return tell('This file was moved or deleted. This is how it was.', null, 'gone')
+  if (news.className === 'gone') { news.className = ''; drawNews() }
   if (now === stamp) return
-  if (now === null) {
-    if (!document.getElementById('gone')) article.prepend(el('p', { id: 'gone', className: 'path', textContent: 'This file was moved or deleted. This is how it was.' }))
+  if (editing) {
+    await editing.look?.()
+    stamp = now
     return
   }
+  if (isSelecting()) return tell('This page changed. Show the new text', () => { getSelection().removeAllRanges(); keepUp().catch(() => {}) }, 'waiting')
   const r = await fetch(urlOf(here))
-  if (!r.ok || editing || writer) return
+  if (!r.ok || editing || writer || isSelecting()) return
   const fresh = new DOMParser().parseFromString(await r.text(), 'text/html')
   stamp = fresh.body.dataset.stamp
   document.title = fresh.title
-  document.getElementById('gone')?.remove()
+  news.className = ''
   hideCard()
+  for (const url in seen) delete seen[url]  // the previews may be old too
   redraw(fresh.querySelector('main'))
 }
 
@@ -70,6 +126,8 @@ if (here && stamp) {
   document.getElementById('open').onclick = async e => {
     const button = e.target, label = button.textContent
     try {
+      button.textContent = 'Opening\u2026'
+      setTimeout(() => { button.textContent = label }, 1500)
       await ask('/_open' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
     } catch (err) {
       button.textContent = err.message

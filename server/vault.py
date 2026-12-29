@@ -52,9 +52,13 @@ def properties(text):
     return (m[1], text[m.end():]) if m else ('', text)
 
 
-def title_of(props, rel):
+def title_of(props, text, rel):
+    """A page's title property, or the heading it opens with, or its file's name."""
     m = re.search(r'''^title:\s*(["']?)(.*?)\1\s*$''', props, re.M)
-    return m[2] if m and m[2] else bare(os.path.basename(rel))
+    if m and m[2]:
+        return m[2]
+    first = re.match(r'\s*#[ \t]+(.+)', text)
+    return first and plain(first[1]) or bare(os.path.basename(rel))
 
 
 def plain(text):
@@ -149,7 +153,7 @@ class Doc:
     def __init__(self, full, rel, stamp):
         text = read(full)
         self.stamp = stamp
-        self.title = title_of(properties(text)[0], rel)
+        self.title = title_of(*properties(text), rel)
         self.low = text.lower()
         # The file names its links point at, to find what links to a page.
         self.targets = {stem(U.unquote(t)) for some in LINK.findall(text) for t in some if t}
@@ -160,6 +164,8 @@ class Folder:
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
         self.lock = threading.Lock()
+        self.listings = 0  # goes up when a file comes or goes, since links may then lead elsewhere
+        self.inside = {}  # the pages last drawn inside each page
 
     def full(self, rel):
         return os.path.join(self.root, rel)
@@ -186,6 +192,7 @@ class Folder:
                         names.setdefault(stem(rel), []).append(rel)
                     except OSError:
                         pass  # gone since it was listed
+            self.listings += names != self.names
             self.names, self._docs, self.scanned = names, docs, time.time()
 
     def docs(self):
@@ -271,9 +278,16 @@ class Folder:
         return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
 
     def stamp(self, rel):
-        """Changes when the file does."""
-        s = os.stat(self.full(rel))
-        return f'{s.st_mtime_ns}-{s.st_size}'
+        """Changes when what the page shows may have: its file, a page inside it, or where links lead."""
+        self.scan(10)
+        seen = []
+        for path in [rel] + sorted(self.inside.get(rel, ())):
+            try:
+                s = os.stat(self.full(path))
+                seen.append((path, s.st_mtime_ns, s.st_size))
+            except OSError:
+                seen.append(path)
+        return version(repr((self.listings, seen)).encode())[:16]
 
     def app(self, rel):
         """Which app `opens` a page in: Obsidian for a page of an Obsidian vault, or else whatever the computer uses."""
@@ -344,6 +358,8 @@ class Folder:
         Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
         and `left` holds how many more may be drawn, so pages that embed each other come to an end.
         """
+        if not above:
+            self.inside[rel] = set()
         above, left = above + (rel,), left or [MOST_EMBEDS]
         props, text = properties(read(self.full(rel)))
 
@@ -355,8 +371,9 @@ class Folder:
             if not is_page(to) or to in above or len(above) >= DEEPEST or not left[0]:
                 return None
             left[0] -= 1
+            self.inside[above[0]].add(to)
             return excerpt(self.render(to, above, left)[2], at)
-        return title_of(props, rel), props, to_html(text, find, embed)
+        return title_of(props, text, rel), props, to_html(text, find, embed)
 
     def search(self, query, limit=30):
         """Pages whose text holds every word of the query, the likeliest first."""

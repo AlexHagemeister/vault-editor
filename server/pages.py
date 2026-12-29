@@ -1,7 +1,7 @@
 """The HTML around a page: its frame, the folder's front page, and the preview on hover."""
 import html, os, re, time
 
-from render import IMAGES, excerpt
+from render import IMAGES, anchor, excerpt
 from vault import is_page, stem
 
 
@@ -23,8 +23,9 @@ def peek(vault, rel, at=''):
     return out
 
 
-def table_of(props):
-    """A page's properties as a table, or as they are written when they hold more than names, values and lists."""
+def table_of(props, find=lambda target: None):
+    """A page's properties as a table, or as they are written when they hold more than names, values and lists.
+    `find` gives the address of the page a [[link]] names, or None."""
     rows = []
     for line in props.splitlines():
         name, item = re.match(r'([^\s:#-][^:]*):(?:\s+(.*))?$', line), re.match(r'\s*- (.*)$', line)
@@ -36,7 +37,16 @@ def table_of(props):
             rows[-1][1].append(item[1])
         elif line.strip():
             return f'<pre>{html.escape(props)}</pre>'
-    clean = lambda v: html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', v.strip()))
+    def link(m):
+        if not m[1]:
+            return f'<a href="{m[0]}">{m[0]}</a>'
+        to = find(html.unescape(m[1]))
+        shown = m[2] or m[1]
+        return f'<a class=pg href="{html.escape(to)}">{shown}</a>' if to else f'<a class=dead title="No page found">{shown}</a>'
+
+    def clean(value):
+        value = html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', value.strip()))
+        return re.sub(r'\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|https?://[^\s&<>]+(?:&amp;[^\s&<>]+)*', link, value)
     return '<table class=props>' + ''.join(
         f'<tr><th>{html.escape(name)}</th><td>{"<br>".join(map(clean, values))}</td></tr>' for name, values in rows) + '</table>'
 
@@ -44,7 +54,11 @@ def table_of(props):
 def page(vault, rel, nonce):
     stamp = vault.stamp(rel)
     title, props, body = vault.render(rel)
-    shown = f'<details><summary>Properties</summary>{table_of(props)}</details>' if props else ''
+
+    def find(target):
+        to = vault.resolve(target, rel, True)
+        return vault.url(to) + anchor(target) if to else None
+    shown = f'<details><summary>Properties</summary>{table_of(props, find)}</details>' if props else ''
     # Many files open with their own title.
     first = re.match(r'\s*<h1\b[^>]*>', body)
     head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'

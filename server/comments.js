@@ -16,9 +16,12 @@ function keep(list, removed = null) {
 // ---- The page's text, without footnote numbers, and where each piece sits ----
 const article = document.querySelector('main')
 const skip = '.footnote-ref, .footnote-back, .back, .path, .embed, button, details:not(.callout)'
-function textMap() {
-  const walk = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, n =>
-    n.parentElement.closest(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+/** The text of the page, or of a page embedded in it, without the ones embedded in that. */
+function textMap(root = article) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, n => {
+    const out = n.parentElement.closest(skip)
+    return out && out !== root && root.contains(out) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+  })
   const nodes = []
   let text = ''
   while (walk.nextNode()) {
@@ -43,9 +46,9 @@ function rangeOf(c, map) {
   r.setEnd(...point(best + c.raw.length, true))
   return r
 }
-function headingBefore(node) {
+function headingBefore(node, root) {
   let found = ''
-  for (const h of article.querySelectorAll('h1, h2, h3, h4')) {
+  for (const h of root.querySelectorAll('h1, h2, h3, h4')) {
     if (h.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING && !h.contains(node)) found = h.textContent
   }
   return found
@@ -56,7 +59,10 @@ function picked() {
   if (!here || !s.rangeCount || s.isCollapsed) return null
   const r = s.getRangeAt(0)
   if (!article.contains(r.commonAncestorContainer)) return null
-  const map = textMap()
+  // Words in an embedded page are that page's, so the comment is too.
+  const around = r.commonAncestorContainer
+  const root = (around.closest ? around : around.parentElement).closest('.embed') ?? article
+  const map = textMap(root)
   let raw = '', at = -1
   for (const [start, node] of map.nodes) {
     if (!r.intersectsNode(node)) continue
@@ -70,14 +76,17 @@ function picked() {
   // Words that are on the page more than once need the ones around them too.
   const isRepeated = map.text.indexOf(raw) !== map.text.lastIndexOf(raw)
   const near = isRepeated ? map.text.slice(Math.max(0, at - 40), at + raw.length + 40) : ''
-  return { raw, at, near, section: headingBefore(r.startContainer), box: r.getBoundingClientRect() }
+  return { path: root.dataset.path ?? here, raw, at, near, section: headingBefore(r.startContainer, root), box: r.getBoundingClientRect() }
 }
 
 // ---- Marks on commented words ----
 function drawMarks() {
   if (!CSS.highlights) return
-  const map = textMap()
-  const ranges = comments().filter(c => c.path === here && c.raw).map(c => rangeOf(c, map)).filter(Boolean)
+  const ranges = [article, ...article.querySelectorAll('.embed')].flatMap(root => {
+    const mine = comments().filter(c => c.path === (root.dataset.path ?? here) && c.raw)
+    const map = mine.length ? textMap(root) : null
+    return mine.map(c => rangeOf(c, map)).filter(Boolean)
+  })
   CSS.highlights.set('comment', new Highlight(...ranges))
 }
 
@@ -109,7 +118,7 @@ function write(pick, old) {
     const note = area.value.trim()
     if (!note) return area.focus()
     if (old) keep(comments().map(c => (c.id === old.id ? { ...c, note } : c)))
-    else keep([...comments(), { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), path: here, raw: pick?.raw ?? '', at: pick?.at ?? 0, near: pick?.near ?? '', section: pick?.section ?? '', note }])
+    else keep([...comments(), { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), path: pick?.path ?? here, raw: pick?.raw ?? '', at: pick?.at ?? 0, near: pick?.near ?? '', section: pick?.section ?? '', note }])
     closeWriter()
     getSelection().removeAllRanges()
   }

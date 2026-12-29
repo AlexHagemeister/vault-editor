@@ -228,7 +228,7 @@ class Page(mistune.HTMLRenderer):
         # A page is embedded when it has a paragraph to itself, since a page doesn't fit in a line.
         inside = self.embed(*self.embeds[text]) if self.embed and text in self.embeds else None
         if inside is not None:
-            return f'<div class="embed"{name}>\n<p class="path">{text}</p>\n{inside}</div>\n'
+            return f'<div class="embed" data-path="{html.escape(self.embeds[text][0])}"{name}>\n<p class="path">{text}</p>\n{inside}</div>\n'
         return f'<p{name}>{text}</p>\n'
 
     def block_text(self, text):

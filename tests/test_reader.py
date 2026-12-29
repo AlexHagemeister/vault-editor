@@ -78,7 +78,8 @@ class Pages(unittest.TestCase):
             self.assertIn('<div class="formula"><math display="block">', self.body(text), text)
         for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20'):
             self.assertNotIn('<math', self.body(text), text)
-        self.assertIn('<code title="This formula can\u2019t be drawn', self.body('$x^$'))
+        for bad in ('$x^$', r'$\nosuch{x}$'):
+            self.assertIn('<code title="This formula can\u2019t be drawn', self.body(bad))
         body = self.body(r'$\href{javascript:x()}{a} \text{<script>x</script>} \style{position:fixed}{x} \class{pg}{y}$')
         for bad in ('href', '<script', 'style=', 'class='):
             self.assertNotIn(bad, body)
@@ -109,7 +110,31 @@ class Pages(unittest.TestCase):
     def test_properties(self):
         self.assertIn('<tr><th>tags</th><td>a<br>b &lt;c&gt;</td></tr><tr><th>empty</th><td></td></tr>', pages.table_of('tags:\n  - a\n  - "b <c>"\nempty:'))
         self.assertIn('<td>a<br>b</td>', pages.table_of('tags: [a, b]'))
+        shown = pages.table_of('a: "[[in|x<b>]]"\nb: "[[no]]"\nc: https://e.example/?a=1&b=2\nd: javascript:x()', {'in': '/v/in.md'}.get)
+        self.assertIn('<a class=pg href="/v/in.md">x&lt;b&gt;</a>', shown)
+        self.assertIn('<a class=dead title="No page found">no</a>', shown)
+        self.assertIn('<a href="https://e.example/?a=1&amp;b=2">', shown)
+        self.assertNotIn('href="java', shown)
         self.assertIn('<pre>a:\n  b: c</pre>', pages.table_of('a:\n  b: c'))
+
+    def test_titles(self):
+        self.assertEqual(vault.title_of('title: One', '# Two', 'a/three.md'), 'One')
+        self.assertEqual(vault.title_of('', '\n# Two *big* [[x|words]]\n', 'a/three.md'), 'Two big words')
+        self.assertEqual(vault.title_of('', 'Text\n# Two', 'a/three.md'), 'three')
+        self.assertEqual(vault.title_of('', '#tag', 'a/three.md'), 'three')
+
+    def test_stamp(self):
+        write(self.root, {'host.md': '![[guest]] and\n\n![[guest]]\n\n[[later]]', 'guest.md': 'old'})
+        self.f.scan(0)
+        self.f.render('host.md')
+        first = self.f.stamp('host.md')
+        self.assertEqual(first, self.f.stamp('host.md'))
+        write(self.root, {'guest.md': 'newer text'})
+        second = self.f.stamp('host.md')
+        self.assertNotEqual(first, second)
+        write(self.root, {'later.md': 'here now'})
+        self.f.scan(0)
+        self.assertNotEqual(second, self.f.stamp('host.md'))
 
     def test_links_from_chat(self):
         ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
