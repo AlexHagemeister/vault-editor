@@ -1,5 +1,5 @@
 """Run: python3 tests/test_reader.py"""
-import http.client, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
@@ -71,14 +71,18 @@ class Pages(unittest.TestCase):
         self.assertIn('<details class="callout" data-kind="note">\n<summary class="title">Info</summary>', self.body('> [!info]-\n> x'))
         self.assertIn('data-kind="note"', self.body('> [!"><b>x] y\n\n> [!own-kind]\n> x'))
         self.assertIn('<blockquote>', self.body('> [not] a callout'))
+        self.assertIn('<div id="b-abc" class="callout" data-kind="tip">\n<p class="title">T</p>\n<p>text</p>', self.body('> [!tip|wide] T\n> text ^abc'))
 
     def test_formulas(self):
         self.assertIn('<math display="inline"><mrow><msub><mi>a</mi><mn>1</mn></msub>', self.body('So $a_1 * b_1$ is'))
         for text in ('$$\na_1\n= 2\n$$', '> $$\n> a_1\n> = 2\n> $$', '- x\n\n  $$\n  a_1\n  = 2\n  $$', 'So $$a_1 = 2$$ is'):
-            self.assertIn('<div class="formula"><math display="block">', self.body(text), text)
-        for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20'):
+            self.assertRegex(self.body(text), '<(div|span) class="formula"><math display="block">', text)
+        self.assertEqual(self.body(r'A 10$\mu$m gap at 5$^\circ$C, the n$^{th}$, x$_1$, $i$th and $y$-axis').count('<math'), 6)
+        self.assertNotIn('100', self.body(r'$\rule{100em}{100em}$'))
+        for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20', '$HOME/$USER', 'PATH=$PATH:$HOME/bin', '"$FOO"$BAR', '$5/mo, or 5$', 'a$b and c$d', 'Nopa $$ and Zuni $$$'):
             self.assertNotIn('<math', self.body(text), text)
-        self.assertIn('<code title="This formula can\u2019t be drawn', self.body('$x^$'))
+        for bad in ('$x^$', r'$\nosuch{x}$'):
+            self.assertIn('<code title="This formula can\u2019t be drawn', self.body(bad))
         body = self.body(r'$\href{javascript:x()}{a} \text{<script>x</script>} \style{position:fixed}{x} \class{pg}{y}$')
         for bad in ('href', '<script', 'style=', 'class='):
             self.assertNotIn(bad, body)
@@ -96,6 +100,21 @@ class Pages(unittest.TestCase):
         body = self.body('![[in#^spot]]')
         self.assertTrue('Below.' in body and 'Middle' not in body and 'Below. ^' not in body)
         self.assertIn('>in &gt; Part</a>', self.body('[[in#Part]]'))
+        write(self.root, {'t.md': 'Before.\n\n| a |\n|---|\n| cell |\n\n^tab\n\nAfter.'})
+        body = self.body('![[t#^tab]]')
+        self.assertTrue('cell' in body and 'Before' not in body and 'After' not in body)
+        write(self.root, {'c.md': 'Before.\n\n> [!note] T\n> > in\n>\n> inside ^abc\n\nBetween.\n\n> [!tip] First ^top\n> more\n\n![[pic.png]] ^fig\n\nAfter.', 'pic.png': 'x'})
+        self.f.scan(0)
+        body = self.body('![[c#^fig]]')
+        self.assertTrue('<img' in body and 'Between' not in body and 'After' not in body)
+        for part in re.findall(r'id="b-([a-z]+)"', self.f.render('c.md')[2]):
+            body = self.body(f'![[c#^{part}]]')
+            self.assertTrue('Before' not in body and 'After' not in body, part)
+        write(self.root, {'x.md': '![[y]]\n\n' * 14, 'y.md': '![[z]]\n\n' * 13, 'z.md': '![[w]]\n\n' * 13, 'w.md': 'word ' * 4000})
+        self.f.scan(0)
+        self.assertLess(len(self.f.render('x.md')[2]), 2 * vault.MOST_EMBEDDED)
+        body = self.body('![[in#Nope]]')
+        self.assertTrue('there' in body and 'Top.' not in body)
         self.assertNotIn('class="embed"', self.body('In a line, ![[in]] is a link.'))
         self.assertNotIn('hidden words', self.body('![[q]]\n\n![[.private/q]]'))
         self.assertEqual(self.body('![[loop]]').count('class="embed"'), 1)
@@ -105,6 +124,37 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.body('One %%secret%% two.\n\n%%\nmore\n\nstill\n%%\n\nThree. ^here').replace('\n', ''), '<p>One  two.</p><p id="b-here">Three.</p>')
         self.assertIn('house.md#b-here"', self.body('[[house#^here]]'))
         self.assertIn('100% of 50%', self.body('100% of 50%'))
+        for text in ('a %%only 50% sure%% b', '%%\nonly 50% sure\n%%', '> a\n>\n> %%\n> only\n>\n> 50% sure\n> %%'):
+            self.assertNotIn('sure', self.body(text), text)
+
+    def test_properties(self):
+        self.assertIn('<tr><th>tags</th><td>a<br>b &lt;c&gt;</td></tr><tr><th>empty</th><td></td></tr>', pages.table_of('tags:\n  - a\n  - "b <c>"\nempty:'))
+        self.assertIn('<td>a<br>b</td>', pages.table_of('tags: [a, b]'))
+        shown = pages.table_of('a: "[[in|x<b>]]"\nb: "[[no]]"\nc: https://e.example/?a=1&b=2\nd: javascript:x()', {'in': '/v/in.md'}.get)
+        self.assertIn('<a class=pg href="/v/in.md">x&lt;b&gt;</a>', shown)
+        self.assertIn('<a class=dead title="No page found">no</a>', shown)
+        self.assertIn('<a href="https://e.example/?a=1&amp;b=2">', shown)
+        self.assertNotIn('href="java', shown)
+        self.assertIn('<pre>a:\n  b: c</pre>', pages.table_of('a:\n  b: c'))
+
+    def test_titles(self):
+        self.assertEqual(vault.title_of('title: One', '# Two', 'a/three.md'), 'One')
+        self.assertEqual(vault.title_of('', '\n# Two *big* [[x|words]]\n', 'a/three.md'), 'Two big words')
+        self.assertEqual(vault.title_of('', 'Text\n# Two', 'a/three.md'), 'three')
+        self.assertEqual(vault.title_of('', '#tag', 'a/three.md'), 'three')
+
+    def test_stamp(self):
+        write(self.root, {'host.md': '![[guest]] and\n\n![[guest]]\n\n[[later]]', 'guest.md': 'old'})
+        self.f.scan(0)
+        self.f.render('host.md')
+        first = self.f.stamp('host.md')
+        self.assertEqual(first, self.f.stamp('host.md'))
+        write(self.root, {'guest.md': 'newer text'})
+        second = self.f.stamp('host.md')
+        self.assertNotEqual(first, second)
+        write(self.root, {'later.md': 'here now'})
+        self.f.scan(0)
+        self.assertNotEqual(second, self.f.stamp('host.md'))
 
     def test_links_from_chat(self):
         ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
@@ -122,7 +172,8 @@ class Pages(unittest.TestCase):
     def test_a_nasty_page_is_quick(self):
         start = time.monotonic()
         for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, '[[a|' * 9000, 'https://a' + ')' * 9000, '<div>' * 4000,
-                     '$a' * 9000, '%%' + 'a' * 9000, '$$' * 5001, '> ' * 500 + '[!note] x', '![[house]]\\n\\n' * 500, '$' + '\\\\sqrt{' * 900 + '$', '$x$ ' * 2000):
+                     '$a' * 9000, '%%' + 'a' * 9000, '$$' * 5001, '> ' * 500 + '[!note] x', '![[house]]\n\n' * 500, '$' + r'\sqrt{' * 900 + '$', '$x$ ' * 2000, '%%' + 'a%' * 9000, '<p ' * 8000, '<p a="' * 5000 + '>',
+                     '$' + ''.join(rf'\newcommand{{\z{b}}}{{{{\z{a}}}{{\z{a}}}}}' for a, b in zip('abcdefghijklmnopqrstuvwxy', 'bcdefghijklmnopqrstuvwxyz')) + r'\zz$'):
             self.body(text)
         self.assertLess(time.monotonic() - start, 5)
 
@@ -268,6 +319,10 @@ class Running(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = os.path.realpath(tmp.name)
         self.env = {**os.environ, 'VAULT_EDITOR_PORT': str(PORT), 'VAULT_EDITOR_HOME': self.tmp + '/state'}
+        for name in ('open', 'xdg-open'):
+            write(self.tmp, {'bin/' + name: f'#!/bin/sh\necho "$1" > "{self.tmp}/opened"\n'})
+            os.chmod(f'{self.tmp}/bin/{name}', 0o755)
+        self.env['PATH'] = f'{self.tmp}/bin:{self.env["PATH"]}'
         write(self.tmp, {'one/notes/a.md': 'first', 'two/notes/a.md': 'second', 'secret/s.md': 'x'})
 
     def open(self, path):
@@ -330,6 +385,16 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(save, new)[0], 200)
         self.assertEqual(file.read_text(), 'saved')
         self.assertEqual(self.post(save, new)[0], 409)
+        self.assertNotEqual(self.get(path(one) + '_stamp/a.md')[1], self.get(path(two) + '_stamp/a.md')[1])
+        self.assertEqual(json.loads(self.get(path(one) + '_stamp/gone.md')[1]), {'stamp': None})
+        # Opening a page in its app, with a stand-in for the app.
+        opened = pathlib.Path(self.tmp, 'opened')
+        open_it = path(one) + '_open/a.md'
+        self.assertEqual(self.post(open_it, {}, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_open/..%2f..%2fsecret/s.md', {})[0], 404)
+        self.assertFalse(opened.exists())
+        self.assertEqual(self.post(open_it, {})[0], 200)
+        self.assertEqual(opened.read_text().strip(), f'{self.tmp}/one/notes/a.md')
         self.assertEqual(json.loads(self.get(path(one) + '_find?at=&t=pa.md&t=wA&t=wb')[1]), [path(one) + 'a.md', path(one) + 'a.md', None])
 
     def test_which_folder_opens(self):

@@ -112,7 +112,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = U.unquote(asked.path).lstrip('/')
         nonce = secrets.token_hex(12)
         try:
-            if path in ('_style.css', '_reader.js', '_comments.js', '_editor.js'):
+            if path in ('_style.css', '_reader.js', '_comments.js', '_editor.js', '_live.js'):
                 return self.answer(read(os.path.join(HERE, path[1:])), 'text/css' if path.endswith('css') else 'text/javascript')
             if path == '':
                 rows = ''.join(f'<li><a class=pg href="/{U.quote(n)}/">{html.escape(os.path.basename(f["root"]))}</a><span class=path>{html.escape(f["root"])}</span></li>'
@@ -134,6 +134,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 asks = U.parse_qs(asked.query)
                 at = asks.get('at', [''])[0]
                 return self.json([here.from_chat(t[1:], t[0] == 'w', at) for t in asks.get('t', [])])
+            if rest.startswith('_stamp/'):
+                rel = here.at(rest[7:])
+                return self.json({'stamp': here.stamp(rel) if rel else None})
             if rest.startswith('_links/'):
                 rel = here.at(rest[7:])
                 return self.json(here.links_to(rel) if rel else [])
@@ -158,7 +161,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(f'Could not show {path}: {err}', 'text/plain', status=500)
 
     def do_POST(self):
-        """Save a page: /<folder>/_save/<path>, with {"text", "was"}."""
+        """Save a page at /<folder>/_save/<path>, with {"text", "was"}, or open one in its app at /<folder>/_open/<path>."""
         if not self.is_ours() or self.headers.get('Origin') != f'http://{self.headers.get("Host")}' \
                 or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(403)
@@ -169,9 +172,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Refused(413, 'This page is too big to save here.')
             name, _, rest = U.unquote(U.urlparse(self.path).path).lstrip('/').partition('/')
             here = folder(name)
-            rel = here.at(rest[6:]) if here and rest.startswith('_save/') else None
+            rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/')) else None
             if not rel:
                 raise Refused(404, 'This file is no longer there.')
+            if rest.startswith('_open/'):
+                if not is_page(rel):
+                    raise Refused(403, 'Only pages can be opened.')
+                here.opens(rel)
+                return self.json({})
             asked = json.loads(sent)
             if not isinstance(asked, dict) or not isinstance(asked.get('text'), str) or not isinstance(asked.get('was'), str):
                 raise Refused(400, 'That wasn\u2019t a page to save.')
@@ -210,7 +218,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def edited():
-    return [os.path.getmtime(os.path.join(HERE, n)) for n in ('reader.py', 'vault.py', 'pages.py', 'render.py')]
+    return [os.path.getmtime(os.path.join(HERE, n)) for n in sorted(os.listdir(HERE)) if n.endswith('.py')]
 
 
 def in_charge():

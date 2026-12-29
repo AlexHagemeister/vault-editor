@@ -2,7 +2,7 @@
 
 Only markdown, pictures and PDFs count, and nothing in hidden folders except .claude.
 """
-import hashlib, json, os, re, threading, time, unicodedata
+import hashlib, html, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
 
 from render import IMAGES, anchor, excerpt, to_html
@@ -16,7 +16,8 @@ CONFIG = '.vault-editor.json'
 # Versions a save replaced are kept for a month, the last KEEP of each page.
 FORGET = 30 * 86400
 KEEP = 50
-DEEPEST, MOST_EMBEDS = 4, 40
+# Pages inside a page: how deep, how many, and how many characters of HTML in all.
+DEEPEST, MOST_EMBEDS, MOST_EMBEDDED = 4, 40, 3_000_000
 # One save at a time, in every folder. Also held while the reader quits, so it never stops halfway through one.
 SAVING = threading.Lock()
 LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\((?:<([^>#:\n]+)|([^)>#:\s]+))')
@@ -52,9 +53,13 @@ def properties(text):
     return (m[1], text[m.end():]) if m else ('', text)
 
 
-def title_of(props, rel):
+def title_of(props, text, rel):
+    """A page's title property, or the heading it opens with, or its file's name."""
     m = re.search(r'''^title:\s*(["']?)(.*?)\1\s*$''', props, re.M)
-    return m[2] if m and m[2] else bare(os.path.basename(rel))
+    if m and m[2]:
+        return m[2]
+    first = re.match(r'\s*#[ \t]+(.+)', text)
+    return first and plain(first[1]) or bare(os.path.basename(rel))
 
 
 def plain(text):
@@ -149,7 +154,7 @@ class Doc:
     def __init__(self, full, rel, stamp):
         text = read(full)
         self.stamp = stamp
-        self.title = title_of(properties(text)[0], rel)
+        self.title = title_of(*properties(text), rel)
         self.low = text.lower()
         # The file names its links point at, to find what links to a page.
         self.targets = {stem(U.unquote(t)) for some in LINK.findall(text) for t in some if t}
@@ -160,6 +165,8 @@ class Folder:
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
         self.lock = threading.Lock()
+        self.listings = 0  # goes up when a file comes or goes, since links may then lead elsewhere
+        self.inside = {}  # for each page, the files it was last drawn from and how they were then
 
     def full(self, rel):
         return os.path.join(self.root, rel)
@@ -186,6 +193,7 @@ class Folder:
                         names.setdefault(stem(rel), []).append(rel)
                     except OSError:
                         pass  # gone since it was listed
+            self.listings += names != self.names
             self.names, self._docs, self.scanned = names, docs, time.time()
 
     def docs(self):
@@ -270,6 +278,37 @@ class Folder:
             at = os.path.dirname(at)
         return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
 
+    def stamp(self, rel, is_drawn=False):
+        """Changes when what the page shows may have: its file, a page inside it, or where links lead.
+        With `is_drawn`, the one for the page as it was last drawn."""
+        self.scan(10)
+        drawn = self.inside.get(rel) or {rel: None}
+        now = drawn if is_drawn else {path: self.state(path) for path in drawn}
+        return version(repr((self.listings, sorted(now.items()))).encode())[:16]
+
+    def state(self, rel):
+        try:
+            s = os.stat(self.full(rel))
+            return s.st_mtime_ns, s.st_size
+        except OSError:
+            return None
+
+    def app(self, rel):
+        """Which app `opens` a page in: Obsidian for a page of an Obsidian vault, or else whatever the computer uses."""
+        is_hidden = any(p.startswith('.') for p in rel.split('/'))  # Obsidian doesn't list these
+        return 'Obsidian' if os.path.isdir(self.full('.obsidian')) and rel.lower().endswith('.md') and not is_hidden else ''
+
+    def opens(self, rel):
+        """Open a page outside the reader."""
+        what = 'obsidian://open?path=' + U.quote(self.full(rel), safe='') if self.app(rel) else self.full(rel)
+        try:
+            done = subprocess.run(['open' if sys.platform == 'darwin' else 'xdg-open', what], timeout=10,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            done = False
+        if not done:
+            raise Refused(500, 'No app opened this file.')
+
     def source(self, rel):
         """A page's text for the editor, and the version it is."""
         why = self.locked(rel)
@@ -317,13 +356,14 @@ class Folder:
     def url(self, rel):
         return f'/{U.quote(self.name)}/{U.quote(rel)}'
 
-    def render(self, rel, above=(), left=None):
+    def render(self, rel, above=(), shared=None):
         """A page's title, properties and body as HTML.
 
         Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
-        and `left` holds how many more may be drawn, so pages that embed each other come to an end.
+        and `shared` holds how many more may be drawn, so pages that embed each other come to an end, and the ones drawn already.
         """
-        above, left = above + (rel,), left or [MOST_EMBEDS]
+        above, shared = above + (rel,), shared or {'left': MOST_EMBEDS, 'room': MOST_EMBEDDED, 'files': {}}
+        shared['files'][rel] = self.state(rel)
         props, text = properties(read(self.full(rel)))
 
         def find(target, is_wiki):
@@ -331,11 +371,23 @@ class Folder:
             return (to, self.url(to)) if to else None
 
         def embed(to, at):
-            if not is_page(to) or to in above or len(above) >= DEEPEST or not left[0]:
+            if not is_page(to) or to in above or len(above) >= DEEPEST or not shared['left']:
                 return None
-            left[0] -= 1
-            return excerpt(self.render(to, above, left)[2], at)
-        return title_of(props, rel), props, to_html(text, find, embed)
+            shared['left'] -= 1
+            if (to, above) not in shared:
+                shared[to, above] = self.render(to, above, shared)[2]
+            body = shared[to, above]
+            if at and f' id="{html.escape(at)}"' not in body:
+                return '<p class="path">That part of the page isn\u2019t there.</p>\n'
+            part = excerpt(body, at)
+            if len(part) > shared['room']:
+                return None
+            shared['room'] -= len(part)
+            return part
+        body = to_html(text, find, embed)
+        if len(above) == 1:
+            self.inside[rel] = shared['files']
+        return title_of(props, text, rel), props, body
 
     def search(self, query, limit=30):
         """Pages whose text holds every word of the query, the likeliest first."""

@@ -140,10 +140,25 @@ function setSide(on, keep = true) {
   if (on) fillSide().catch(() => side.replaceChildren('Could not list the files.'))
   if (keep) saved('side', on)
 }
+// The page's headings, to jump to. Those of embedded pages have no id.
+let outline
+const headings = () => (here ? [...document.querySelectorAll('main > :is(h1, h2, h3, h4)[id]')] : [])
+const closeOutline = () => { outline?.remove(); outline = null }
+function openOutline() {
+  const all = headings(), least = Math.min(...all.map(h => +h.tagName[1]))
+  outline = el('nav', { id: 'outline' }, ...all.map(h => {
+    const a = el('a', { href: '#' + h.id, textContent: h.textContent, onclick: closeOutline })
+    a.style.paddingLeft = (h.tagName[1] - least) * 0.9 + 0.6 + 'em'
+    return a
+  }))
+  document.body.append(outline)
+}
+document.addEventListener('mousedown', e => { if (!e.target.closest('#outline, #contents')) closeOutline() })
 document.body.append(side, el('div', { id: 'bar' },
   el('button', { textContent: '\u2630', title: `Folders (${keys('\\')})`, onclick: () => setSide(!document.body.classList.contains('side')) }),
   el('button', { textContent: 'Find', title: `Find a page (${keys('O')})`, onclick: () => openFinder() }),
-  el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' })))
+  el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' }),
+  el('button', { id: 'contents', textContent: 'Contents', title: 'Headings on this page', hidden: headings().length < 3, onclick: () => (outline ? closeOutline() : openOutline()) })))
 // In a narrow pane the sidebar covers the page, so it never opens by itself there.
 if (wide() && (saved('side') ?? true)) setSide(true, false)
 const tuck = () => { if (!wide()) setSide(false, false) }
@@ -239,7 +254,7 @@ function openFinder() {
 document.querySelectorAll('button.find').forEach(b => { b.onclick = openFinder })
 document.addEventListener('keydown', e => {
   const cmd = isCmd(e), typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
-  if (e.key === 'Escape') { if (!finder) tuck(); hideCard(); closeFinder() }
+  if (e.key === 'Escape') { closeOutline(); if (!finder) tuck(); hideCard(); closeFinder() }
   else if ((cmd && (e.key === 'o' || e.key === 'k')) || (e.key === '/' && !typing)) { e.preventDefault(); openFinder() }
   else if (cmd && e.key === '\\') { e.preventDefault(); setSide(!document.body.classList.contains('side')) }
 })

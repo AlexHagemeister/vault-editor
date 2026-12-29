@@ -1,7 +1,7 @@
 """The HTML around a page: its frame, the folder's front page, and the preview on hover."""
 import html, os, re, time
 
-from render import IMAGES, excerpt
+from render import IMAGES, anchor, excerpt
 from vault import is_page, stem
 
 
@@ -23,16 +23,50 @@ def peek(vault, rel, at=''):
     return out
 
 
+def table_of(props, find=lambda target: None):
+    """A page's properties as a table, or as they are written when they hold more than names, values and lists.
+    `find` gives the address of the page a [[link]] names, or None."""
+    rows = []
+    for line in props.splitlines():
+        name, item = re.match(r'([^\s:#-][^:]*):(?:\s+(.*))?$', line), re.match(r'\s*- (.*)$', line)
+        if name:
+            value = (name[2] or '').strip()
+            some = re.match(r'\[([^\[\]"\']*)\]$', value)  # [a, b]
+            rows.append([name[1], some[1].split(',') if some else [value] if value else []])
+        elif item and rows:
+            rows[-1][1].append(item[1])
+        elif line.strip():
+            return f'<pre>{html.escape(props)}</pre>'
+    def link(m):
+        if not m[1]:
+            return f'<a href="{m[0]}">{m[0]}</a>'
+        to = find(html.unescape(m[1]))
+        shown = m[2] or m[1]
+        return f'<a class=pg href="{html.escape(to)}">{shown}</a>' if to else f'<a class=dead title="No page found">{shown}</a>'
+
+    def clean(value):
+        value = html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', value.strip()))
+        return re.sub(r'\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|https?://[^\s&<>]+(?:&amp;[^\s&<>]+)*(?<![.,;:!?)\]])', link, value)
+    return '<table class=props>' + ''.join(
+        f'<tr><th>{html.escape(name)}</th><td>{"<br>".join(map(clean, values))}</td></tr>' for name, values in rows) + '</table>'
+
+
 def page(vault, rel, nonce):
     title, props, body = vault.render(rel)
-    shown = f'<details><summary>Properties</summary><pre>{html.escape(props)}</pre></details>' if props else ''
+    stamp = vault.stamp(rel, is_drawn=True)
+
+    def find(target):
+        to = vault.resolve(target, rel, True)
+        return vault.url(to) + anchor(target) if to else None
+    shown = f'<details><summary>Properties</summary>{table_of(props, find)}</details>' if props else ''
     # Many files open with their own title.
     first = re.match(r'\s*<h1\b[^>]*>', body)
     head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
     why = vault.locked(rel)
     edit = (f' &middot; <span title="{html.escape(why)}">Read-only</span>' if why
             else ' <button id=edit>Edit</button>')
-    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}{edit}</div>{head}{shown}{body}', nonce)
+    app = f' <button id=open>Open {"in Obsidian" if vault.app(rel) else "file"}</button>'
+    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}{edit}{app}</div>{head}{shown}{body}', nonce, stamp)
 
 
 def home(vault, nonce):
@@ -48,10 +82,11 @@ def home(vault, nonce):
     return frame(vault, os.path.basename(vault.root), '', f'<h1>{name}</h1><p><button class=find>Find a page</button></p>{start}{body}', nonce)
 
 
-def frame(vault, title, rel, main, nonce):
-    """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing."""
-    return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}"', main,
-                    ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor')))
+def frame(vault, title, rel, main, nonce, stamp=''):
+    """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing;
+    live.js, keeping up with the file."""
+    return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}" data-stamp="{stamp}"', main,
+                    ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live')))
 
 
 def document(title, attrs, main, end=''):
