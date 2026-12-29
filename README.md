@@ -2,15 +2,13 @@
 
 Read, edit and comment on your Obsidian vault, or any folder of markdown, right beside Claude.
 
-![A half-minute tour: a link's preview, a page updating as its file changes, a comment, an edit, search, and callouts and formulas](docs/demo.gif)
-
 Claude Code shows a linked markdown file as raw text, with `[[links]]` and footnotes left as code. With this plugin, the pages Claude links to open as clean pages instead:
 
 - **It reads like Obsidian.** `[[wikilinks]]`, embedded pages and pictures, callouts, formulas, footnotes, tables and task lists all work. Hover over a link to see the start of its page.
 - **It keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up. A button takes you to changes further down.
 - **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, jump around a long page from Contents, see what changed lately, and see which pages link to this one.
 - **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose. One button opens the page in Obsidian, or in the app you use for markdown.
-- **Comments.** Select some words, press C, and say what's off. "Copy for Claude" turns your comments from any number of pages into one message.
+- **Comments, like in a shared doc.** Select some words, press C, and say what's off, on as many pages as you like. Then tell Claude in chat to take a look at what you said. It reads your comments, makes the changes, and answers each one on the page.
 
 On Linux, use Ctrl for Cmd.
 
@@ -45,16 +43,17 @@ A mistake in this file locks the whole folder, and the page says what to fix. It
 ## What it runs
 
 - When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
+- It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
 - It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
-- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. Comments and unsaved changes stay in your browser.
+- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. Unsaved changes stay in your browser.
 
 ## What it can see, change and send
 
-- **It sends nothing anywhere.** The reader listens on this computer only, and pages can't run scripts or load anything from the web.
+- **It sends nothing anywhere by itself.** What Claude reads, such as your comments when you ask it to look, goes to Claude like the rest of your chat. The reader listens on this computer only, and pages can't run scripts or load anything from the web.
 - **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
 - **It opens another app only when you press the Open button**, and only for a markdown page.
 - It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
-- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up. If you share the computer with people you don't trust, don't use this.
+- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up, and they could also leave a comment that Claude takes for yours. If you share the computer with people you don't trust, don't use this.
 
 ## Problems
 

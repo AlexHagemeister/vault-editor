@@ -1,16 +1,31 @@
-// Comments: select text on a page, say what's off, and copy every comment as
-// one message to paste to Claude. They are kept in this browser until cleared.
-// Uses el, saved, urlOf and here from reader.js.
-const KEY = 'comments'
-let memory = [], undo = null
-const comments = () => saved(KEY) ?? memory
-/** Stores the comments. `removed` is what this took off the list, for Undo. */
-function keep(list, removed = null) {
-  undo = removed
-  memory = list
-  saved(KEY, list)
+// Comments: select text on a page and say what's off. The reader keeps them, so that
+// Claude can read them when the person says so in chat, and answer each one here.
+// Uses el, get, saved, base, urlOf and here from reader.js, and ask from editor.js.
+let list = [], listAt = '', undo = null, trouble = '', notMoved = ''
+const comments = () => list
+const isOpenOne = c => c.answer === undefined
+function show(got) {
+  trouble = notMoved
+  list = got.comments
+  listAt = got.version
   drawTray()
   drawMarks()
+}
+/** False when they couldn't be read. */
+async function loadComments() {
+  try {
+    show(await ask('/_comments'))
+    return true
+  } catch (err) {
+    trouble = `Your comments can\u2019t be shown. ${err.message}`
+    drawTray()
+  }
+}
+/** Sends a change (`put`, `remove`) to the reader. `removed` is what it took away, for Undo. */
+async function change(what, removed = null) {
+  const got = await ask('/_comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what) })
+  undo = removed
+  show(got)
 }
 
 // ---- The page's text, without footnote numbers, and where each piece sits ----
@@ -66,6 +81,12 @@ function picked() {
   let raw = '', at = -1
   for (const [start, node] of map.nodes) {
     if (!r.intersectsNode(node)) continue
+    // Text in a closed box isn't something the person saw.
+    const box = node.parentElement.closest('details:not([open])')
+    if (box && !node.parentElement.closest('summary')) {
+      if (raw) break  // the words stay one piece, so they can be found again
+      continue
+    }
     const from = node === r.startContainer ? r.startOffset : 0
     const to = node === r.endContainer ? r.endOffset : node.length
     if (to <= from) continue
@@ -82,12 +103,13 @@ function picked() {
 // ---- Marks on commented words ----
 function drawMarks() {
   if (!CSS.highlights) return
-  const ranges = [article, ...article.querySelectorAll('.embed')].flatMap(root => {
-    const mine = comments().filter(c => c.path === (root.dataset.path ?? here) && c.raw)
+  const marks = isWanted => [article, ...article.querySelectorAll('.embed')].flatMap(root => {
+    const mine = comments().filter(c => isWanted(c) && c.path === (root.dataset.path ?? here) && c.raw)
     const map = mine.length ? textMap(root) : null
     return mine.map(c => rangeOf(c, map)).filter(Boolean)
   })
-  CSS.highlights.set('comment', new Highlight(...ranges))
+  CSS.highlights.set('comment', new Highlight(...marks(isOpenOne)))
+  CSS.highlights.set('answered', new Highlight(...marks(c => !isOpenOne(c))))
 }
 
 // ---- Writing one ----
@@ -98,7 +120,12 @@ const place = (box, at) => {
   box.style.top = Math.max(8, below ? at.bottom + 8 : at.top - box.offsetHeight - 8) + scrollY + 'px'
 }
 const closeHint = () => { hint?.remove(); hint = null }
+const WRITING = `${base} writing ${here}`  // the half-written comment of this page, until it is saved or cancelled
 const closeWriter = () => { writer?.remove(); writer = null }
+const endWriting = () => {
+  closeWriter()
+  try { sessionStorage.removeItem(WRITING) } catch {}
+}
 /** Whether a comment is being written that would be lost. If so, puts the cursor back in it. */
 function isWriting() {
   const area = writer?.querySelector('textarea')
@@ -108,30 +135,47 @@ function isWriting() {
 }
 addEventListener('beforeunload', e => { if (isWriting()) e.preventDefault() })
 /** Opens the box for a new comment, or for changing `old`. */
-function write(pick, old) {
+function write(pick, old, typed, id = Date.now() + '-' + Math.random().toString(36).slice(2, 7)) {
   if (isWriting()) return
   closeHint()
   closeWriter()
   hideCard()
   const area = el('textarea', { placeholder: 'What\u2019s off? What should it say?', rows: 3, defaultValue: old?.note ?? '' })
-  const save = () => {
+  if (typed) area.value = typed
+  // What is typed survives a reload, or a look at another page.
+  area.oninput = () => {
+    const { box, ...spot } = pick ?? {}
+    try { sessionStorage.setItem(WRITING, JSON.stringify({ pick: pick && spot, old, typed: area.value, id })) } catch {}
+  }
+  const problem = el('p', { className: 'path', role: 'alert' })
+  const save = async () => {
     const note = area.value.trim()
-    if (!note) return area.focus()
-    if (old) keep(comments().map(c => (c.id === old.id ? { ...c, note } : c)))
-    else keep([...comments(), { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), path: pick?.path ?? here, raw: pick?.raw ?? '', at: pick?.at ?? 0, near: pick?.near ?? '', section: pick?.section ?? '', note }])
-    closeWriter()
+    if (!note || area.readOnly) return area.focus()
+    area.readOnly = true
+    // A changed comment is a new one, so that Claude's answer to the old words doesn't close it.
+    const { answer, ...kept } = old ?? { path: here, raw: '', at: 0, near: '', section: '', ...pick }
+    const put = [{ ...kept, id, note }]
+    try {
+      await change({ put, remove: old ? [old.id] : [] })
+    } catch (err) {
+      area.readOnly = false
+      problem.textContent = `Not saved. ${err.message}`
+      return
+    }
+    endWriting()
     getSelection().removeAllRanges()
   }
   writer = el('div', { id: 'write' }, area, el('div', {},
     el('button', { textContent: 'Save', title: 'Cmd+Enter', onclick: save }),
-    el('button', { textContent: 'Cancel', onclick: closeWriter })))
+    el('button', { textContent: 'Cancel', onclick: endWriting })), problem)
   document.body.append(writer)
   place(writer, pick?.box ?? { left: innerWidth, top: innerHeight, bottom: innerHeight })
   area.onkeydown = e => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save() }
-    if (e.key === 'Escape') { e.stopPropagation(); if (!isWriting()) closeWriter() }
+    if (e.key === 'Escape') { e.stopPropagation(); if (!isWriting()) endWriting() }
   }
   area.focus({ preventScroll: true })
+  area.setSelectionRange(area.value.length, area.value.length)
 }
 document.addEventListener('mouseup', e => {
   if (e.target.closest?.('#write, #tray, #hint, #bar, #side, #find')) return
@@ -152,18 +196,9 @@ document.addEventListener('keydown', e => {
   if (pick) { e.preventDefault(); write(pick) }
 })
 
-// ---- The list, and the message ----
+// ---- The list ----
 const oneLine = s => s.replace(/\s+/g, ' ').trim()
 const short = (s, n) => (s.length > n ? s.slice(0, n).trimEnd() + '\u2026' : s)
-function message(list) {
-  const pages = Map.groupBy(list, c => c.path)
-  const parts = [...pages].map(([path, some]) => `${path}\n\n` + some.map((c, i) => {
-    const where = [c.near && `in "${oneLine(c.near)}"`, c.section && `under "${oneLine(c.section)}"`].filter(Boolean).join(', ')
-    const on = c.raw ? `On "${oneLine(c.raw)}"${where && ` (${where})`}:` : 'On the whole page:'
-    return `${i + 1}. ${on}\n   ${c.note.replace(/\n/g, '\n   ')}`
-  }).join('\n\n'))
-  return `My comments from the page reader. Please go through them and fix what needs fixing.\n\n${parts.join('\n\n')}\n`
-}
 async function copy(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -180,26 +215,19 @@ async function copy(text) {
 }
 const tray = el('aside', { id: 'tray' })
 let isOpen = false
+const many = n => `${n} comment${n === 1 ? '' : 's'}`
 function drawTray() {
-  const list = comments(), text = message(list), copied = saved('copied') === text
-  const count = `${list.length} comment${list.length === 1 ? '' : 's'}`
-  const buttons = []
+  const open = list.filter(isOpenOne), answered = list.filter(c => !isOpenOne(c)), buttons = []
+  const act = (what, removed) => change(what, removed).catch(err => tray.append(el('p', { className: 'path', role: 'alert', textContent: err.message })))
   if (list.length) {
-    buttons.push(el('button', { textContent: count, title: 'Show or hide the list', onclick: () => { isOpen = !isOpen; drawTray() } }))
-    buttons.push(el('button', {
-      className: 'main', textContent: copied ? 'Copied. Paste it to Claude' : 'Copy for Claude',
-      onclick: async () => {
-        if (!(await copy(text))) return tray.append(el('textarea', { className: 'all', value: text, rows: 8 }))
-        saved('copied', text)
-        drawTray()
-      },
-    }))
-    if (copied) buttons.push(el('button', { textContent: 'Clear', title: 'Remove these comments', onclick: () => { isOpen = false; keep([], list) } }))
+    const said = [open.length && `${many(open.length)} for Claude`, answered.length && `${answered.length} answered`].filter(Boolean).join(', ')
+    buttons.push(el('button', { className: 'main', textContent: said, title: 'Show or hide them', onclick: () => { isOpen = !isOpen; drawTray() } }))
   }
-  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => keep([...undo, ...comments()].sort((a, b) => (a.id < b.id ? -1 : 1))) }))
+  if (trouble) buttons.push(el('p', { className: 'path', role: 'alert', textContent: trouble }))
+  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => act({ put: undo }) }))
   if (here) buttons.push(el('button', { textContent: list.length ? '+' : 'Comment on this page', title: 'Comment on the whole page', onclick: () => write(null) }))
   const map = here ? textMap() : null
-  const rows = !isOpen ? [] : list.map(c => {
+  const rows = !isOpen ? [] : [...open, ...answered].map(c => {
     const gone = c.raw && c.path === here && !rangeOf(c, map)
     return el('li', {},
       el('a', {
@@ -213,13 +241,43 @@ function drawTray() {
       ...(c.raw ? [el('q', { textContent: short(oneLine(c.raw), 140) })] : []),
       ...(gone ? [el('span', { className: 'path', textContent: 'These words are no longer on the page.' })] : []),
       el('div', { className: 'note', textContent: c.note }),
-      el('button', { textContent: 'Edit', onclick: () => write(null, c) }),
-      el('button', { textContent: 'Delete', onclick: () => keep(comments().filter(x => x.id !== c.id), [c]) }))
+      ...(isOpenOne(c) ? [] : [el('div', { className: 'answer', textContent: c.answer })]),
+      el('button', { textContent: 'Edit', title: isOpenOne(c) ? '' : 'Change your comment and leave it for Claude again', onclick: () => write(null, c) }),
+      el('button', { textContent: isOpenOne(c) ? 'Delete' : 'Clear', onclick: () => act({ remove: [c.id] }, [c]) }))
   })
-  tray.replaceChildren(...(rows.length ? [el('ul', {}, ...rows)] : []), el('div', {}, ...buttons))
+  const foot = []
+  if (isOpen && open.length) {
+    const b = el('button', { textContent: 'Copy them', title: 'To paste somewhere else', onclick: async () => {
+      const text = (await get('/_comments').catch(() => ({}))).text
+      b.textContent = text && (await copy(text)) ? 'Copied' : 'Could not copy'
+    } })
+    foot.push(el('p', {}, 'When you\u2019re ready, ask Claude to look at your comments. ', b))
+  }
+  if (isOpen && answered.length) foot.push(el('p', {}, el('button', { textContent: 'Clear the answered ones', onclick: () => act({ remove: answered.map(c => c.id) }, answered) })))
+  const top = tray.querySelector('.list')?.scrollTop ?? 0
+  tray.replaceChildren(...(rows.length ? [el('div', { className: 'list' }, el('ul', {}, ...rows), ...foot)] : []), el('div', {}, ...buttons))
+  if (rows.length) tray.querySelector('.list').scrollTop = top
 }
 document.body.append(tray)
-// Comments made in another tab show up here too.
-addEventListener('storage', e => { if (e.key === base + ' ' + KEY) { drawTray(); drawMarks() } })
 drawTray()
-drawMarks()
+/** Comments used to be kept in the browser. Any left there move to the reader, and one that can't stays and is shown. */
+async function moveOld() {
+  const left = []
+  for (const c of saved('comments') ?? []) {
+    if (list.some(x => x.id === c.id)) continue
+    try { await change({ put: [{ raw: '', near: '', section: '', ...c }] }) } catch (err) { left.push([c, err.message]) }
+  }
+  if (left.length) {
+    saved('comments', left.map(([c]) => c))
+    trouble = notMoved = `${many(left.length)} from before couldn\u2019t be kept: ${left.map(([c, why]) => `\u201c${short(oneLine(c.note), 80)}\u201d (${why})`).join(' ')}`
+    drawTray()
+  } else try { localStorage.removeItem(base + ' comments') } catch {}
+}
+// The other scripts load first.
+addEventListener('DOMContentLoaded', async () => {
+  await loadComments()
+  if (!trouble) await moveOld()
+  let was
+  try { was = JSON.parse(sessionStorage.getItem(WRITING)) } catch {}
+  if (was?.typed && was.typed !== was.old?.note && !writer && !list.some(c => c.id === was.id)) write(was.pick, was.old, was.typed, was.id)
+})

@@ -22,6 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import pages  # noqa: E402
+from comments import Comments  # noqa: E402
 from vault import BIG, FORGET, HOME, SAVING, Folder, Refused, forget_old, is_page, read, write  # noqa: E402
 
 PORT = int(os.environ.get('VAULT_EDITOR_PORT') or 8795)
@@ -68,7 +69,7 @@ def add_folder(root):
         name = next((n for n, f in folders.items() if f['root'] == root), None)
         if not name:
             name = re.sub(r'[^\w.-]+', '-', os.path.basename(root)).strip('-._') or 'folder'
-            if name in folders:
+            if name.lower() in map(str.lower, folders):  # some disks don't tell capitals apart
                 name += '-' + hashlib.sha256(root.encode()).hexdigest()[:6]
         folders[name] = {'root': root, 'at': now}
         part = os.path.join(HOME, 'folders.json.new')
@@ -87,6 +88,7 @@ def folder(name):
         return None
     if name not in _folders or _folders[name].root != f['root']:
         _folders[name] = Folder(name, f['root'])
+        _folders[name].comments = Comments(f['root'])
     return _folders[name]
 
 
@@ -134,9 +136,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 asks = U.parse_qs(asked.query)
                 at = asks.get('at', [''])[0]
                 return self.json([here.from_chat(t[1:], t[0] == 'w', at) for t in asks.get('t', [])])
+            if rest == '_comments':
+                return self.json({**here.comments.all(), 'text': here.comments.for_claude()})
             if rest.startswith('_stamp/'):
                 rel = here.at(rest[7:])
-                return self.json({'stamp': here.stamp(rel) if rel else None})
+                try:
+                    comments = here.comments.all()['version']
+                except Refused:
+                    comments = None  # the page asks for them then, and shows what is wrong
+                return self.json({'stamp': here.stamp(rel) if rel else None, 'comments': comments})
             if rest.startswith('_links/'):
                 rel = here.at(rest[7:])
                 return self.json(here.links_to(rel) if rel else [])
@@ -161,7 +169,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(f'Could not show {path}: {err}', 'text/plain', status=500)
 
     def do_POST(self):
-        """Save a page at /<folder>/_save/<path>, with {"text", "was"}, or open one in its app at /<folder>/_open/<path>."""
+        """Save a page at /<folder>/_save/<path>, with {"text", "was"}, open one in its app at /<folder>/_open/<path>,
+        or change the comments at /<folder>/_comments (Comments.change says how)."""
         if not self.is_ours() or self.headers.get('Origin') != f'http://{self.headers.get("Host")}' \
                 or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(403)
@@ -172,6 +181,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Refused(413, 'This page is too big to save here.')
             name, _, rest = U.unquote(U.urlparse(self.path).path).lstrip('/').partition('/')
             here = folder(name)
+            if here and rest == '_comments':
+                return self.json(here.comments.change(json.loads(sent)))
             rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/')) else None
             if not rel:
                 raise Refused(404, 'This file is no longer there.')
