@@ -163,7 +163,8 @@ It works in terminal sessions too. There, pages open in your browser.
 
 - **It sends nothing anywhere by itself.** What Claude reads, such as your comments when you ask it to look, goes to Claude like the rest of your chat. The reader listens on this computer only, and pages can't run scripts or load anything from the web.
 - **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
-- **It opens another app only when you press the Open button**, and only for a markdown page.
+- **It opens another app only when you press a button that says so:** Open, for a markdown page, or the two on the card below.
+- **It asks for a star once you've used it on ten different days.** The card has a button that says *Shut up forever*, and it means it. The days are counted in a file on your computer.
 - It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
 - Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up, and they could also leave a comment that Claude takes for yours. If you share the computer with people you don't trust, don't use this.
 
