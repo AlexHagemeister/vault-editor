@@ -290,7 +290,7 @@ class Running(unittest.TestCase):
             self.assertEqual(self.open(path).returncode, reader.NOT_A_PROJECT, path)
 
     def stop(self):
-        pathlib.Path(self.tmp, 'state/reader').write_text('another')
+        pathlib.Path(self.tmp, f'state/reader-{PORT}').write_text('another')
         time.sleep(1.5)
 
     def test_a_newer_copy_takes_over(self):

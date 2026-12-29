@@ -26,6 +26,8 @@ from vault import BIG, FORGET, HOME, SAVING, Folder, Refused, forget_old, is_pag
 
 PORT = int(os.environ.get('VAULT_EDITOR_PORT') or 8795)
 IDLE = 600
+# Names the copy of the reader that has this port.
+CHARGE = os.path.join(HOME, f'reader-{PORT}')
 NOT_A_PROJECT = 3  # how `open` ends for a folder that will never open, so the hook stops asking
 SELF = os.path.abspath(__file__)
 
@@ -214,7 +216,7 @@ def edited():
 def in_charge():
     """The reader that was last asked to start. After an update that is the new copy, and the old one makes way."""
     try:
-        return read(os.path.join(HOME, 'reader'))
+        return read(CHARGE)
     except OSError:
         return SELF
 
@@ -240,7 +242,7 @@ def watch(server, was):
 def serve():
     was = edited()
     os.makedirs(HOME, mode=0o700, exist_ok=True)
-    write(os.path.join(HOME, 'reader'), SELF.encode(), 'wb')
+    write(CHARGE, SELF.encode(), 'wb')
     try:
         server = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
     except OSError as err:
@@ -272,7 +274,7 @@ def main():
         print(f'{args[1]} can\u2019t be opened. Open a project or notes folder inside your home folder.', file=sys.stderr)
         sys.exit(NOT_A_PROJECT)
     name = add_folder(root)
-    write(os.path.join(HOME, 'reader'), SELF.encode(), 'wb')  # an older copy sees this, and quits
+    write(CHARGE, SELF.encode(), 'wb')  # an older copy sees this, and quits
     for n in range(80):
         if is_up():
             break

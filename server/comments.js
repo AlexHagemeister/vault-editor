@@ -4,9 +4,9 @@
 const KEY = 'comments'
 let memory = [], undo = null
 const comments = () => saved(KEY) ?? memory
-/** Stores the comments. `was` is the list before something was removed, for Undo. */
-function keep(list, was = null) {
-  undo = was
+/** Stores the comments. `removed` is what this took off the list, for Undo. */
+function keep(list, removed = null) {
+  undo = removed
   memory = list
   saved(KEY, list)
   drawTray()
@@ -187,7 +187,7 @@ function drawTray() {
     }))
     if (copied) buttons.push(el('button', { textContent: 'Clear', title: 'Remove these comments', onclick: () => { isOpen = false; keep([], list) } }))
   }
-  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => keep(undo) }))
+  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => keep([...undo, ...comments()].sort((a, b) => (a.id < b.id ? -1 : 1))) }))
   if (here) buttons.push(el('button', { textContent: list.length ? '+' : 'Comment on this page', title: 'Comment on the whole page', onclick: () => write(null) }))
   const map = here ? textMap() : null
   const rows = !isOpen ? [] : list.map(c => {
@@ -205,7 +205,7 @@ function drawTray() {
       ...(gone ? [el('span', { className: 'path', textContent: 'These words are no longer on the page.' })] : []),
       el('div', { className: 'note', textContent: c.note }),
       el('button', { textContent: 'Edit', onclick: () => write(null, c) }),
-      el('button', { textContent: 'Delete', onclick: () => keep(list.filter(x => x.id !== c.id), list) }))
+      el('button', { textContent: 'Delete', onclick: () => keep(comments().filter(x => x.id !== c.id), [c]) }))
   })
   tray.replaceChildren(...(rows.length ? [el('ul', {}, ...rows)] : []), el('div', {}, ...buttons))
 }
