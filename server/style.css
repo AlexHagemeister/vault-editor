@@ -140,10 +140,10 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 #tools button { white-space: nowrap; }
 #tools button.main { background: var(--link); color: var(--bg); border-color: transparent; }
 #tools button:disabled { opacity: .5; }
-#tools .note { width: fit-content; max-width: min(30rem, calc(100vw - 1rem)); margin: 0 0 0 auto; padding: .4em .8em; color: var(--soft); background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0003; font-size: .85em; }
+#tools .note { display: flow-root; width: fit-content; max-width: min(30rem, calc(100vw - 1rem)); margin: 0 0 0 auto; padding: .4em .8em; color: var(--soft); background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0003; font-size: .85em; }
 #tools .note:empty { display: none; }
 #tools .note.gone { opacity: 0; visibility: hidden; transition: opacity .3s, visibility .3s; }
-#tools .note button.risky { margin-left: 1.2em; color: #c93636; }
+#tools .note button.risky { float: right; margin-left: 1.2em; color: #c93636; }
 @media (prefers-color-scheme: dark) { #tools .note button.risky { color: #f07070; } }
 #tools .note button { font-size: 1em; margin: .2em .3em .2em 0; }
 #tools .theirs { position: relative; width: min(34rem, calc(100vw - 1rem)); max-height: 45vh; margin: .4rem 0 0 auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; }
