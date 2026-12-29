@@ -158,7 +158,7 @@ function widthOf(text) {
 }
 /** The space above and below each kind of block, as the page's style has it. */
 function measureGaps() {
-  const kinds = { p: 'p', ul: 'ul', blockquote: 'blockquote', pre: 'pre', hr: 'hr', table: 'table', callout: 'div', embed: 'div', tabs: 'div', formula: 'div', details: 'details' }
+  const kinds = { p: 'p', ul: 'ul', blockquote: 'blockquote', pre: 'pre', hr: 'hr', table: 'table', callout: 'div', embed: 'div', tabs: 'div', 'box aside': 'div', formula: 'div', details: 'details' }
   for (let n = 1; n < 7; n++) kinds['h' + n] = 'h' + n
   const box = el('main', { ariaHidden: true }), found = {}
   box.style.cssText = 'position: absolute; visibility: hidden'
@@ -600,7 +600,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     if (isDirective(node)) {
       const got = isFirst || !depth ? ask(inner(from, to), from) : undefined
       const kind = /^<\w+[^>]*? class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1], first = line(from), end = line(to)
-      const item = whole(from, to, depth, /^<div class="formula"/.test(got?.html) ? 'formula' : 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: /^<figure[^>]*>\s*<p><img/.test(got?.html) })
+      const item = whole(from, to, depth, /^<div class="(formula|box aside)"/.exec(got?.html)?.[1] ?? 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: /^<figure[^>]*>\s*<p><img/.test(got?.html) })
       if (kind) item.on.push(faint.range(from, first.to), ...(end.number > first.number && /^[\s>]*[:`~]{3,}\s*$/.test(end.text) ? [faint.range(end.from, end.to)] : []))
       return
     }

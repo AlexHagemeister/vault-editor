@@ -278,11 +278,11 @@ main { padding-bottom: 4rem; }
 #editor span.under { display: block; }
 #editor .src > .under { padding: .6rem 0; font: 17px/1.65 -apple-system, system-ui, sans-serif; }
 #editor div.piece > * { margin-top: 0; margin-bottom: 0; }
-#editor div.piece > :is(.embed, blockquote) > :first-child { margin-top: 0; }
-#editor div.piece > :is(.embed, blockquote) > :last-child { margin-bottom: 0; }
+#editor div.piece > :is(.embed, blockquote, div:not([class])) > :first-child { margin-top: 0; }
+#editor div.piece > :is(.embed, blockquote, div:not([class])) > :last-child { margin-bottom: 0; }
 /* What CodeMirror puts beside a drawn piece, for the cursor. A line must not grow with it, or break at it. */
 #editor .cm-widgetBuffer { height: .85em; }
-#editor .cm-widgetBuffer:not(.cm-line > :first-child, .cm-line > :last-child) { position: absolute; }
+#editor .cm-widgetBuffer:not(.cm-line > :first-child, .cm-line > :last-child), #editor span:empty + .cm-widgetBuffer { position: absolute; }
 #editor .piece img { cursor: pointer; }
 #editor .cm-panels, #tools .cm-panels { background: none; color: inherit; border: 0; }
 #tools .cm-search { margin-top: .2rem; padding: .4rem 1.6rem .4rem .5rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }
