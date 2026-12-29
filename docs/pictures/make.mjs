@@ -67,7 +67,7 @@ for (const scheme of ['light', 'dark']) {
   await make('before-after', 1200, 720, `<div class="card" style="left:56px;top:88px;width:520px;height:700px"><pre>${raw}</pre></div>
     <div class="card" style="left:500px;top:44px;width:${SIZE.width + 84}px">${picture(page)}</div>`)
   for (const [name, from] of [['hover', hover], ['live', live], ['comments', comments]])
-    await make(name, 640, 560, `<div class="card" style="left:40px;${name === 'comments' ? 'bottom' : 'top'}:36px;width:560px">${picture(from)}</div>`)
+    await make(name, 640, 680, `<div class="card" style="left:40px;${name === 'comments' ? 'bottom' : 'top'}:36px;width:560px">${picture(from)}</div>`)
 }
 await b.close()
 execFileSync('pkill', ['-f', path.join(repo, 'server/reader.py') + ' serve'])

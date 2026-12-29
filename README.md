@@ -40,7 +40,8 @@ Works on macOS and Linux. It needs Python 3.9 or later and nothing else.
 **In a terminal session of Claude Code:**
 
 ```
-/plugin install vault-editor --marketplace AlexHagemeister/vault-editor
+/plugin marketplace add AlexHagemeister/vault-editor
+/plugin install vault-editor@vault-editor
 ```
 
 </details>
@@ -51,10 +52,11 @@ Works on macOS and Linux. It needs Python 3.9 or later and nothing else.
 If someone gave you this page and asked you to install the plugin:
 
 1. Check that `python3 --version` says 3.9 or later. If it doesn't, tell them and stop.
-2. Run this. The first part finds Claude Code even when `claude` isn't on the path, as in the desktop app.
+2. Run these two. The first part finds Claude Code even when `claude` isn't on the path, as in the desktop app.
 
    ```sh
-   "${CLAUDE_CODE_EXECPATH:-claude}" plugin install vault-editor --marketplace AlexHagemeister/vault-editor
+   "${CLAUDE_CODE_EXECPATH:-claude}" plugin marketplace add AlexHagemeister/vault-editor
+   "${CLAUDE_CODE_EXECPATH:-claude}" plugin install vault-editor@vault-editor
    ```
 
 3. Tell them it is installed, and that it starts working in their next new session. There, they can click any markdown file you mention.
@@ -92,7 +94,7 @@ Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor 
 </tr>
 </table>
 
-Find any page by its name or its text with <kbd>Cmd</kbd> <kbd>O</kbd>. Browse folders with <kbd>Cmd</kbd> <kbd>\</kbd>. Light and dark follow your system. On Linux, use <kbd>Ctrl</kbd>.
+Find any page by its name or its text with <kbd>Cmd</kbd> <kbd>O</kbd>. Browse folders with <kbd>Cmd</kbd> <kbd>&#92;</kbd>. Light and dark follow your system. On Linux, use <kbd>Ctrl</kbd>.
 
 ## Edit
 
