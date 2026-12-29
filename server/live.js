@@ -73,7 +73,7 @@ function redraw(fresh) {
   const known = new Set(was.flatMap(e => [e, ...e.querySelectorAll(ROWS)]).map(lookOf))
   const pool = Map.groupBy(was, html)
   const next = now.map(e => pool.get(html(e))?.shift() ?? e)
-  const stays = new Set(next.filter(e => e.isConnected))
+  const stays = new Set(next.filter(e => e.ownerDocument === document))
   // A box the person opened or closed stays that way when its text changes.
   const boxes = root => [...root.querySelectorAll('details')].map(d => [d.querySelector('summary')?.textContent, d])
   const isOpenNow = new Map(boxes(article).map(([name, d]) => [name, d.open]))
