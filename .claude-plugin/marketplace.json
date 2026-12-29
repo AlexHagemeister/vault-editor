@@ -8,7 +8,7 @@
     {
       "name": "vault-editor",
       "source": "./",
-      "description": "Opens the markdown pages Claude links to as readable pages beside the chat, with working [[links]], search, comments and editing."
+      "description": "A better markdown viewer and editor for Claude Code Desktop. Obsidian-style pages beside your chat, for your vault, second brain, LLM wiki, or any markdown Claude writes."
     }
   ]
 }
