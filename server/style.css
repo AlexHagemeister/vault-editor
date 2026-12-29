@@ -142,8 +142,11 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 #tools button:disabled { opacity: .5; }
 #tools .note { width: fit-content; max-width: min(30rem, calc(100vw - 1rem)); margin: 0 0 0 auto; padding: .4em .8em; color: var(--soft); background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0003; font-size: .85em; }
 #tools .note:empty { display: none; }
+#tools .note.gone { opacity: 0; visibility: hidden; transition: opacity .3s, visibility .3s; }
+#tools .note button.risky { margin-left: 1.2em; color: #c93636; }
+@media (prefers-color-scheme: dark) { #tools .note button.risky { color: #f07070; } }
 #tools .note button { font-size: 1em; margin: .2em .3em .2em 0; }
-#tools textarea.theirs { display: block; width: min(34rem, calc(100vw - 1rem)); height: 45vh; margin: .4rem 0 0 auto; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; }
+#tools .theirs { position: relative; width: min(34rem, calc(100vw - 1rem)); max-height: 45vh; margin: .4rem 0 0 auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; }
 .editing main > .path button, .editing main > .path .note { visibility: hidden; }
 .plain main > h1 { display: none; }
 .editing main { padding-bottom: 40vh; }
@@ -166,6 +169,9 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 #editor .li { display: list-item; }
 #editor .task { list-style: none; margin-left: calc(40px * var(--d) - 1.3em); }
 #editor .quote { border-left: 3px solid var(--line); padding-left: 1rem; padding-right: 40px; color: var(--soft); }
+#editor .cm-line.callout { margin-block: 0; padding: 0 1rem; border-width: 0 0 0 3px; border-radius: 0; }
+#editor .cm-line.callout.first { padding-block: calc(.1rem + .6em) .6em; border-top-right-radius: 6px; border-top-left-radius: 6px; color: color-mix(in srgb, var(--kind) 60%, var(--text)); font-weight: 600; }
+#editor .cm-line.callout.last { padding-bottom: calc(.1rem + .6em); border-bottom-right-radius: 6px; border-bottom-left-radius: 6px; }
 #editor .src { font: .86em/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--code); padding: 0 .6rem; }
 #editor .tick { cursor: pointer; }
 #editor .piece { white-space: normal; cursor: text; }

@@ -38,7 +38,7 @@ const isCmd = e => !e.altKey && (isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && 
 const keys = key => (isMac ? 'Cmd+' : 'Ctrl+') + key
 
 // ---- Hover previews: the start of a page, or a footnote's source ----
-let card, showTimer, hideTimer, turn = 0
+let card, showTimer, hideTimer, over = null, turn = 0
 const seen = {}
 function hideCard() {
   turn++
@@ -80,15 +80,22 @@ async function showCard(a) {
   card.onmouseleave = hideSoon
 }
 document.addEventListener('mouseover', e => {
-  const a = e.target.closest('main a.pg, main a.footnote-ref')
-  if (!a) return
+  over = e.target.closest('main a.pg, main a.footnote-ref')
+  if (!over || (isEdited(over) && !isCmd(e))) return
   clearTimeout(hideTimer)
   clearTimeout(showTimer)
+  const a = over
   showTimer = setTimeout(() => showCard(a), 300)
 })
 document.addEventListener('mouseout', e => {
   if (e.target.closest('main a')) hideSoon()
 })
+// A click is for something else than reading the card, unless it is in the card.
+document.addEventListener('mousedown', e => { if (!e.target.closest('#peek')) hideCard() }, true)
+// Where someone is typing, a card would be in the way, so it shows only while Cmd (or Ctrl) is held.
+const isEdited = a => !!a.closest('#editor')
+document.addEventListener('keydown', e => { if (/^(Meta|Control)$/.test(e.key) && isCmd(e) && !e.repeat && !card && over?.isConnected && isEdited(over)) showCard(over) })
+document.addEventListener('keyup', e => { if (/^(Meta|Control)$/.test(e.key) && document.getElementById('editor')) hideCard() })
 
 // ---- The files, asked for once, when something first needs them ----
 let listing
@@ -198,6 +205,9 @@ function byName(list, words) {
     .sort((a, b) => b.score - a.score)
     .slice(0, 12)
 }
+/** The pages that changed last, as on the folder's front page, without the one that is open. */
+const recent = list => list.filter(([path]) => path !== here && !/(^|\/)index\.(md|markdown)$/i.test(path))
+  .sort((a, b) => b[2] - a[2]).slice(0, 12).map(([path, title]) => ({ path, title }))
 function openFinder() {
   if (finder) return
   hideCard()
@@ -225,11 +235,10 @@ function openFinder() {
   const draw = async () => {
     const mine = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean)
     clearTimeout(timer)
-    if (!words.length) return out.replaceChildren()
     let names
-    try { names = byName(await files(), words) } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
+    try { names = words.length ? byName(await files(), words) : recent(await files()) } catch { return out.replaceChildren(head('The reader isn\u2019t answering. Is a Claude Code session open in this folder?')) }
     if (mine !== asked) return
-    out.replaceChildren(...(names.length ? [head('Names'), ...names.map(x => row(x, words))] : []))
+    out.replaceChildren(...(names.length ? [head(words.length ? 'Names' : 'Recently changed'), ...names.map(x => row(x, words))] : []))
     on = 0
     light(0)
     if (words.join('').length < 3) return
@@ -243,6 +252,7 @@ function openFinder() {
     }, 150)
   }
   input.oninput = draw
+  draw()
   input.onkeydown = e => {
     if (e.key === 'ArrowDown') light(on + 1)
     else if (e.key === 'ArrowUp') light(on - 1)

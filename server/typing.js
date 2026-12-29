@@ -116,12 +116,12 @@ function measureGaps() {
  * this one to count. Also `always`, what is drawn either way, and `wanted`, the pieces the reader still has to draw, by the
  * key each is kept under.
  */
-function readPage(state, { gaps, drawn, above }) {
+function readPage(state, { gaps, drawn, above, kinds }) {
   const doc = state.doc, text = doc.toString(), tree = CM.ensureSyntaxTree(state, doc.length, 400) ?? CM.syntaxTree(state)
   const items = [], always = []
   const line = pos => doc.lineAt(pos)
   const lineOf = {}  // line decorations by their look
-  const styled = (look, style = '') => (lineOf[look + style] ??= Decoration.line({ class: look, attributes: style ? { style } : {} }))
+  const styled = (look, style = '', kind = '') => (lineOf[`${look} ${style} ${kind}`] ??= Decoration.line({ class: look, attributes: { ...(style && { style }), ...(kind && { 'data-kind': kind }) } }))
   const add = item => { items.push({ off: [], on: [], ...item }); return items.at(-1) }
 
   // Footnotes and named links first, since they may be used before they are written.
@@ -189,13 +189,13 @@ function readPage(state, { gaps, drawn, above }) {
     const at = line(from), indent = /^\s*/.exec(at.text)[0].length
     return doc.sliceString(at.from, to).split('\n').map(s => s.replace(new RegExp(`^[ \\t]{0,${indent}}`), '')).join('\n')
   }
-  /** A block that is drawn whole. In it, the text shows as written, with `look` on its lines. */
+  /** A block that is drawn whole. In it, the text shows as written, with `look` on its lines, or what `look` gives for each. */
   function whole(from, to, depth, kind, got, { look = 'src', isBelow = false, isMade = false } = {}) {
     place(from, to, gaps[kind] ?? [0, 0])
     const start = line(from).from, end = line(to).to
     const item = add({ from: start, to: end, piece: true, isBlock: true })
     eachLine(from, to, l => {
-      const lined = styled(look, depth ? `--d: ${depth}` : '').range(l.from)
+      const lined = (typeof look === 'string' ? styled(look, depth ? `--d: ${depth}` : '') : look(l)).range(l.from)
       item.on.push(lined)
       if (!got) item.off.push(lined)
     })
@@ -449,7 +449,12 @@ function readPage(state, { gaps, drawn, above }) {
       const look = styled('quote', style), marks = [], more = /^\s*>?\s*/
       node.cursor().iterate(n => { if (n.name === 'QuoteMark') marks.push([n.from, Math.min(line(n.from).to, n.to + (text[n.to] === ' ' ? 1 : 0))]) })
       if (!isPlain) {
-        const item = whole(from, to, depth, isCallout ? 'callout' : 'blockquote', isFirst ? ask(inner(from, to), from) : undefined, { look: 'quote' })
+        const got = isFirst ? ask(inner(from, to), from) : undefined
+        // A callout keeps its look. Which color a name has is for the reader to say, and kept for while it draws the next one.
+        const name = /^>[ \t]*\[!([\w-]{1,40})/.exec(text.slice(from, from + 60))?.[1].toLowerCase(), kind = /^<\w+ class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1]
+        if (kind) kinds.set(name, kind)
+        const inBox = l => styled(['callout', depth && 'in', l.number === line(from).number && 'first', l.number === line(to).number && 'last', /^[\s>]*$/.test(l.text) && 'gap'].filter(Boolean).join(' '), style, kinds.get(name))
+        const item = whole(from, to, depth, isCallout ? 'callout' : 'blockquote', got, { look: isCallout && (kind || !got) ? inBox : 'quote' })
         for (const [a, b] of marks) item.on.push(faint.range(a, b))
         for (const p of kids) inline(p, p.from, p.to, item, null)
         return
@@ -477,7 +482,11 @@ function readPage(state, { gaps, drawn, above }) {
         { look: 'src code', isMade: true }).code = name === 'FencedCode' ? 1 : 0
     }
     if (name === 'HorizontalRule') return whole(from, to, depth, 'hr', { key: 'hr', make: () => el('hr') }, { look: 'text', isMade: true })
-    if (name === 'Table') return whole(from, to, depth, 'table', isFirst || !depth ? ask(inner(from, to), from) : undefined)
+    if (name === 'Table') {
+      const item = whole(from, to, depth, 'table', isFirst || !depth ? ask(inner(from, to), from) : undefined)
+      node.cursor().iterate(n => { if (n.name === 'TableDelimiter') item.on.push(faint.range(n.from, n.to)) })
+      return
+    }
     // HTML, up to where everything it opens is closed.
     let end = to, open = 0
     for (let n = node; n; n = n.nextSibling) {
@@ -626,7 +635,7 @@ async function offerPages(cx) {
  */
 async function openTyping({ text, isPlain, above, panel, draw, changed }) {
   const { EditorState, EditorView, StateEffect, StateField, Transaction } = CM
-  const shared = { gaps: measureGaps(), drawn: new Map(), above }
+  const shared = { gaps: measureGaps(), drawn: new Map(), above, kinds: new Map() }
   const { drawn } = shared
   /** Gets the pieces the reader hasn't drawn yet. */
   async function fetchPieces({ pieces, properties, notes, links }) {
@@ -815,13 +824,17 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     get value() { return view.state.doc.toString() },
     /** New text for the box, when the file changed. The cursor and the undo steps stay with the words around them. */
     set value(text) {
+      // Undo must not bring back what someone else replaced.
+      this.replace(text, { annotations: Transaction.addToHistory.of(false) })
+    },
+    /** New text for the box, which undo takes back in one step. */
+    replace(text, spec = { userEvent: 'input' }) {
       const was = this.value
       let from = 0, end = 0
       const most = Math.min(was.length, text.length)
       while (from < most && was[from] === text[from]) from++
       while (end < most - from && was.at(-1 - end) === text.at(-1 - end)) end++
-      // Undo must not bring back what someone else replaced.
-      view.dispatch({ changes: { from, to: was.length - end, insert: text.slice(from, text.length - end) }, annotations: Transaction.addToHistory.of(false) })
+      view.dispatch({ changes: { from, to: was.length - end, insert: text.slice(from, text.length - end) }, ...spec })
     },
     get readOnly() { return view.state.readOnly },
     set readOnly(is) { view.dispatch({ effects: lock.reconfigure(is ? EditorState.readOnly.of(true) : []) }) },

@@ -123,7 +123,7 @@ async function startEditing() {
   let file = opened.text, version = opened.version, busy = false
   const isDraft = draft && draft.text !== opened.text, text = isDraft ? draft.text : opened.text
   const note = el('div', { className: 'note', role: 'status' }), panel = el('div')
-  const save = el('button', { className: 'main', textContent: 'Save', title: keys('S'), onclick: () => put() })
+  const save = el('button', { textContent: 'Save', title: keys('S'), onclick: () => put() })
   const kind = el('button', { onclick: async () => { kind.disabled = true; await area.toggle(); kind.disabled = false; saved('plain', area.isPlain); drawKind() } })
   const drawKind = () => {
     kind.textContent = area.isPlain ? 'Show as a page' : 'Plain text'
@@ -141,12 +141,20 @@ async function startEditing() {
   const tools = el('div', { id: 'tools' }, el('div', {}, kind, el('button', { textContent: 'Close', title: keys('E'), onclick: () => leave() }), save), note, panel)
   const isChanged = () => area.value !== file
   // A message that can be missed goes when the person types again. The others wait to be settled.
-  let canGo = true
-  const say = (text, ...buttons) => { canGo = false; note.replaceChildren(text, ...buttons) }
+  let canGo = true, fading
+  const say = (text, ...buttons) => {
+    canGo = false
+    clearTimeout(fading)
+    note.classList.remove('gone')
+    note.replaceChildren(text, ...buttons)
+  }
   const mention = (text, ...buttons) => { say(text, ...buttons); canGo = true }
-  const button = (textContent, onclick) => el('button', { textContent, onclick })
+  const button = (textContent, onclick, className = '') => el('button', { textContent, onclick, className })
   const forget = () => forgetDraft(id)
+  /** Save stands out only while there is something to save. */
+  const drawSave = () => save.classList.toggle('main', isChanged())
   const keepDraft = () => {
+    drawSave()
     if (!isChanged()) forget()
     else if (saved('draft ' + id, { path: here, text: area.value, version }) === null) mention('This browser can\u2019t keep a copy of what you type, so save before you leave this page.')
   }
@@ -163,7 +171,7 @@ async function startEditing() {
   function leave() {
     if (busy) return
     if (!isChanged()) return throwAway()
-    mention('You have unsaved changes. ', button('Save and close', async () => { await put(); if (!isChanged()) done() }), button('Throw them away', throwAway), button('Keep editing', () => { say(''); area.focus() }))
+    mention('You have unsaved changes. ', button('Save and close', async () => { await put(); if (!isChanged()) done() }), button('Keep editing', () => { say(''); area.focus() }), button('Throw them away', throwAway, 'risky'))
   }
   function warn(e) {
     if (isChanged()) e.preventDefault()
@@ -188,6 +196,7 @@ async function startEditing() {
       keepDraft()
       theirs.remove()
       mention('Saved.')
+      fading = setTimeout(() => note.classList.add('gone'), 2000)
     } catch (err) {
       unlock()
       if (err.status === 409) clash()
@@ -199,21 +208,38 @@ async function startEditing() {
     return b
   }
   /** The file changed on disk, maybe by Claude. Nothing is lost until the person picks. */
-  const theirs = el('textarea', { readOnly: true, className: 'theirs', ariaLabel: 'The file as it is now' })
+  const theirs = el('pre', { className: 'theirs', tabIndex: 0, role: 'region', ariaLabel: 'The file as it is now' })
+  /** Shows the file, with the lines that aren't in the box marked. */
+  function compare(text) {
+    const mine = new Set(area.value.split('\n'))
+    theirs.replaceChildren(...text.split('\n').map(line => el(mine.has(line) ? 'span' : 'mark', { textContent: line + '\n' })))
+    note.after(theirs)
+    theirs.scrollTop = (theirs.querySelector('mark')?.offsetTop ?? 0) - 40
+  }
   function clash(why = 'Not saved: this file changed after you opened it.') {
-    say(why + ' Your text is still here. ',
-      button('Show the file as it is now', async () => {
-        try { theirs.value = (await ask('/_source' + pathUrl(here))).text } catch (err) { return say(`${err.message} `, copyMine()) }
-        note.after(theirs)
-      }), copyMine(),
-      button('Replace it with mine', async () => {
-        try {
-          const now = await ask('/_source' + pathUrl(here))
-          file = now.text
-          version = now.version
-        } catch (err) { return say(`Not saved. ${err.message} `, copyMine()) }
-        put()
-      }))
+    theirs.remove()
+    /** Takes the file as it is now for the one the box began from, and goes on. */
+    const onto = next => async () => {
+      let now
+      try { now = await ask('/_source' + pathUrl(here)) } catch (err) { return say(`${err.message} Your text is still here. `, copyMine()) }
+      file = now.text
+      version = now.version
+      theirs.remove()
+      next()
+    }
+    const show = button('Show the file as it is now', async () => {
+      if (theirs.isConnected) theirs.remove()
+      else try { compare((await ask('/_source' + pathUrl(here))).text) } catch (err) { return say(`${err.message} `, copyMine()) }
+      show.textContent = theirs.isConnected ? 'Hide the file' : 'Show the file as it is now'
+    })
+    say(why + ' Your text is still here. ', show, copyMine(),
+      button('Use the file\u2019s version', onto(() => {
+        area.replace(file)
+        keepDraft()
+        mention(`This is the file\u2019s version. ${keys('Z')} brings yours back.`)
+        area.focus()
+      })),
+      button('Save mine over it', onto(put)))
   }
 
   // Where the person is, right before the page changes over.
@@ -224,6 +250,7 @@ async function startEditing() {
   article.querySelector(':scope > .path').after(...(title ? [title] : []), box)
   document.body.append(tools)
   drawKind()
+  drawSave()
   addEventListener('beforeunload', warn)
   // Called when the file may have changed under the editor. Speaks up once for each change.
   let told = opened.version
@@ -243,7 +270,7 @@ async function startEditing() {
   if (isDraft) {
     // Saving checks against the version the draft began from, so a file that changed since is noticed.
     version = draft.version
-    if (version === opened.version) say('These are your unsaved changes from before. ', button('Throw them away', throwAway))
+    if (version === opened.version) say('These are your unsaved changes from before. ', button('Throw them away', throwAway, 'risky'))
     else clash('This file changed after you began these edits.')
   } else {
     forget()
