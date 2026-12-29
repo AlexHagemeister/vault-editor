@@ -262,14 +262,15 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
   function place(from, to, [up, down]) {
     const first = line(from).number
     if (first > last.line) {
-      let blank = 0
-      for (let n = last.line + 1; n < first; n++) {
-        if (quiet.has(n)) continue
-        blank++
-        always.push(styled('gap').range(doc.line(n).from))
-      }
+      const blank = []
+      for (let n = last.line + 1; n < first; n++) if (!quiet.has(n)) blank.push(doc.line(n))
       const have = last.line ? 0 : above  // what comes before the box brings its own
-      const px = Math.max(last.below, up) - have - gaps.p[0] * blank
+      const page = Math.max(last.below, up) - have, px = page - gaps.p[0] * blank.length
+      if (px < -0.5) {
+        // More empty lines than the page has space for share it, until the cursor is in one.
+        const as = style => blank.map(l => styled('gap', style).range(l.from))
+        add({ from: blank[0].from, to: blank.at(-1).to, isBlock: true, off: as(`line-height: ${page / blank.length}px`), on: as('') })
+      } else always.push(...blank.map(l => styled('gap').range(l.from)))
       if (px > 0.5) {
         always.push(Decoration.widget({ block: true, side: -1, widget: new Shown('gap' + px, () => {
           const e = el('div', { className: 'space' })
@@ -885,7 +886,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const { main } = view.state.selection, { items } = view.state.field(looks, false) ?? {}
     if (!items || !main.empty) return false
     const to = view.moveVertically(main, isDown).head
-    const met = items.filter(i => i.isBlock && (isDown ? i.from > main.head && i.from <= to : i.to < main.head && i.to >= to)).at(isDown ? 0 : -1)
+    const met = items.filter(i => i.isBlock && (isDown ? i.from > main.head && i.from <= to : i.to < main.head && i.to >= to)).sort((a, b) => a.from - b.from).at(isDown ? 0 : -1)
     if (!met) return false
     const line = view.state.doc.lineAt(isDown ? met.from : met.to), here = view.state.doc.lineAt(main.head)
     view.dispatch({ selection: { anchor: Math.min(line.to, line.from + main.head - here.from) }, scrollIntoView: true, userEvent: 'select' })
