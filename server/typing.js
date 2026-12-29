@@ -4,7 +4,7 @@
 // and HTML come from the reader (/_draw), so they look the way they read and pass the same checks.
 // No address in the text is used here: every link and picture comes from what the reader sent back.
 // Loaded by editor.js when someone edits, after codemirror/codemirror.js (`CM`). Uses el, isMac, isCmd,
-// keys, files, byName and hideCard from reader.js, and caretAt and spot from editor.js.
+// keys, files, byName, restoreTabs and hideCard from reader.js, and caretAt and spot from editor.js.
 
 // ---- The markdown the reader knows beyond the usual, by the rules in render.py ----
 const between = (name, code, pattern, isFine = () => true) => ({
@@ -25,6 +25,32 @@ const NOT_LATEX = /^(?:~?\d[\d,.]*(?:\s+\(|\s+[a-z]{2,}|\/(?:mo|yr|hr|day|week|m
 const NOTE_REF = /\[\^((?:[^\\\[\]\s]|\\.){1,500})\]/y
 const HIDDEN = /%%(?:[^%]|%(?!%)){0,5000}?%%/y
 const DEFINITION = /^\s{0,3}\[([^\]\n]{1,300})\]:(?=\s)[ \t]*/
+// MyST, by the rules in myst.py. They count only on a page with a sign of it.
+const ROLE = /\{(ref|numref|eq|doc|download|button|term|abbr|abbreviation|math|sub|subscript|sup|superscript|kbd|keyboard|u|underline|del|delete|sc|smallcaps)\}(`{1,3})(?!`)([^`]{1,2000})\2(?!`)/y
+const DIRECTIVE = /^( {0,3})(:{3,}(?=[ \t]*\{[a-zA-Z](?![\w:-]*=))|(?:`{3,}(?=[^`\n]*$)|~{3,})(?=[ \t]*\{(?:figure|image|table|list-table|csv-table|note|tip|hint|important|attention|caution|warning|danger|error|seealso|admonition|dropdown|aside|margin|sidebar|topic|code|code-block|code-cell|sourcecode|tab-set|tabSet|tab-item|tabItem|tab|card|grid-item-card|div|grid-item|grid|math|include|literalinclude|raw|glossary|toctree|bibliography|iframe|pr(?:oo)?f:[\w-]+)(?![\w:=-])))[ \t]*\{([^}\n]{1,500})\}([^\n]*)$/
+const TARGET = /^ {0,3}\([^\s()]{1,200}\)=[ \t]*$/
+const COMMENT = /^ {0,3}%(?!%)[^\n]*$/
+const CUT = /^ {0,3}\+\+\+(?:[ \t][^\n]*)?$/
+const START = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*/
+const MAYBE = /(?::::|```|~~~)[ \t]*\{|\)=|\}`|\[\]\(#/
+const IN_LINE = /\{(?:ref|numref|eq|doc|download|button|term|abbr|abbreviation|math|sub|subscript|sup|superscript|kbd|keyboard|u|underline|del|delete|sc|smallcaps)\}`+[^`]|\[\]\(#/
+const CODE_IN_LINE = /(\{[\w:-]+\})?(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g
+const ITEM = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)/
+const UNREAD = /^(?:([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*)(?:[^]*?\n[ \t>]*\2[`~]*[ \t]*$|[^]*)|[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:<!--(?:[^]*?-->|[^]*)|%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$))/gm
+/** What a page has of MyST, by the same steps as is_myst in myst.py: 'blocks', only 'words', or ''. */
+function isMyst(text) {
+  if (!MAYBE.test(text)) return ''
+  let found = '', isList = false
+  for (const line of text.replace(UNREAD, '$1').split('\n')) {
+    if (ITEM.test(line)) isList = true
+    else if (/^\S/.test(line)) isList = false
+    else if (!isList && /^(?: {4}| {0,3}\t)/.test(line)) continue
+    const rest = line.replace(START, '')
+    if (DIRECTIVE.test(rest) || TARGET.test(rest)) return 'blocks'
+    if (IN_LINE.test(line.replace(CODE_IN_LINE, '$1`x'))) found = 'words'
+  }
+  return found
+}
 const HIGHLIGHT = { resolve: 'Highlight', mark: 'HighlightMark' }
 const OBSIDIAN = {
   defineNodes: ['Wiki', 'Formula', 'NoteRef', 'Note', 'Hidden', 'Highlight', 'HighlightMark'],
@@ -58,12 +84,55 @@ const OBSIDIAN = {
   // A footnote's text, a named link's address and a formula of its own each start anew, also without an empty line before.
   parseBlock: [{ name: 'Starts', endLeaf: (cx, line) => /^(\$\$|%%|\[[^\]\n]{1,300}\]:\s)/.test(line.text.slice(line.pos)) }],
 }
-const language = (() => {
+const WORDS = { defineNodes: ['Role'], parseInline: [between('Role', ['{'.charCodeAt(0)], ROLE)] }
+const BLOCKS = {
+  defineNodes: [{ name: 'Directive', block: true }, { name: 'Quiet', block: true }],
+  parseBlock: [
+    {
+      // ::: and what is in it, up to a line of as many or more. With ``` it is a FencedCode, which is as long.
+      name: 'Directive', before: 'FencedCode',
+      parse(cx, line) {
+        const m = DIRECTIVE.exec(line.text.slice(line.pos)), from = cx.lineStart + line.pos
+        if (m?.[2][0] !== ':' || line.indent >= line.baseIndent + 4) return false
+        const end = new RegExp(`^ {0,3}:{${m[2].length},}[ \\t]*$`)
+        while (cx.nextLine() && line.depth >= cx.depth) {
+          if (end.test(line.text.slice(line.basePos))) { cx.nextLine(); break }
+        }
+        cx.addElement(cx.elt('Directive', from, Math.max(from, cx.prevLineEnd())))
+        return true
+      },
+    },
+    {
+      // Lines that don't show on the page: a label, a comment, and where the page is cut into parts.
+      name: 'Quiet', before: 'FencedCode',
+      parse(cx, line) {
+        const text = line.text.slice(line.pos)
+        if (line.indent >= line.baseIndent + 4 || !(TARGET.test(text) || COMMENT.test(text) || CUT.test(text))) return false
+        const from = cx.lineStart + line.pos, to = cx.lineStart + line.text.length
+        cx.nextLine()
+        cx.addElement(cx.elt('Quiet', from, to))
+        return true
+      },
+    },
+    { name: 'MystStarts', endLeaf: (cx, line) => { const text = line.text.slice(line.pos); return [DIRECTIVE, TARGET, COMMENT, CUT].some(p => p.test(text)) } },
+  ],
+}
+// CodeMirror's own rule for tables takes no spaces after the last | of the line under the heads.
+const [lezerTable] = CM.Table.parseBlock, trimmed = line => Object.create(line, { text: { value: line.text.trimEnd() } })
+const Table = { ...CM.Table, parseBlock: [{
+  ...lezerTable,
+  leaf(cx, leaf) {
+    const parser = lezerTable.leaf(cx, leaf), next = parser?.nextLine
+    return parser && Object.assign(parser, { nextLine: (cx, line, leaf) => next.call(parser, cx, trimmed(line), leaf) })
+  },
+  endLeaf: (cx, line, leaf) => lezerTable.endLeaf(Object.create(cx, { peekLine: { value: () => cx.peekLine().trimEnd() } }), line, leaf),
+}] }
+const [language, wordLanguage, mystLanguage] = [[], [WORDS], [WORDS, BLOCKS]].map(more => {
   const data = CM.defineLanguageFacet()
-  const { Table, TaskList, Strikethrough, Autolink } = CM
-  return new CM.Language(data, CM.parser.configure([Table, TaskList, Strikethrough, Autolink, OBSIDIAN,
+  const { TaskList, Strikethrough, Autolink } = CM
+  return new CM.Language(data, CM.parser.configure([Table, TaskList, Strikethrough, Autolink, OBSIDIAN, ...more,
     { props: [CM.languageDataProp.add({ Document: data })] }]), [], 'markdown')
-})()
+})
 
 // ---- What is drawn over the text ----
 class Shown extends CM.WidgetType {
@@ -95,7 +164,7 @@ function widthOf(text) {
 }
 /** The space above and below each kind of block, as the page's style has it. */
 function measureGaps() {
-  const kinds = { p: 'p', ul: 'ul', blockquote: 'blockquote', pre: 'pre', hr: 'hr', table: 'table', callout: 'div', embed: 'div', formula: 'div', details: 'details' }
+  const kinds = { p: 'p', ul: 'ul', blockquote: 'blockquote', pre: 'pre', hr: 'hr', table: 'table', callout: 'div', embed: 'div', tabs: 'div', 'box aside': 'div', formula: 'div', details: 'details' }
   for (let n = 1; n < 7; n++) kinds['h' + n] = 'h' + n
   const box = el('main', { ariaHidden: true }), found = {}
   box.style.cssText = 'position: absolute; visibility: hidden'
@@ -116,7 +185,7 @@ function measureGaps() {
  * this one to count. Also `always`, what is drawn either way, and `wanted`, the pieces the reader still has to draw, by the
  * key each is kept under.
  */
-function readPage(state, { gaps, drawn, above, kinds }) {
+function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn }) {
   const doc = state.doc, text = doc.toString(), tree = CM.ensureSyntaxTree(state, doc.length, 400) ?? CM.syntaxTree(state)
   const items = [], always = []
   const line = pos => doc.lineAt(pos)
@@ -129,7 +198,21 @@ function readPage(state, { gaps, drawn, above, kinds }) {
   const unikey = s => s.split(/\s+/).filter(Boolean).join(' ').toLowerCase().toUpperCase()
   let links = ''
   const front = text.match(/^---\n[^]*?\n---[ \t]*(?:\n|$)/)?.[0].replace(/\n$/, '') ?? ''
-  tree.iterate({ enter(n) {
+  const isMyst = isMystIn(state)
+  const isDirective = n => n.name === 'Directive' || (isMyst && n.name === 'FencedCode' && DIRECTIVE.test(text.slice(n.from, n.to).split('\n', 1)[0]))
+  /** Goes through the page, and into MyST's blocks, which are one piece each in the tree. `at` is where `tree` begins in the text. */
+  function each(tree, at, enter) {
+    tree.iterate({ enter({ name, from, to }) {
+      const n = { name, from: from + at, to: to + at }
+      if (n.from >= front.length && isDirective(n)) {
+        const start = text.indexOf('\n', n.from) + 1, inside = text.slice(start, Math.max(start, n.to))
+        if (start && /\[\^|\^\[|\]:/.test(inside)) each(mystLanguage.parser.parse(inside), start, enter)
+        return false
+      }
+      return enter(n)
+    } })
+  }
+  each(tree, 0, n => {
     if (n.name !== 'Paragraph' || n.from < front.length) return
     const d = text.slice(n.from, n.from + 310).match(DEFINITION)
     if (d?.[1][0] === '^') names.add(unikey(d[1].slice(1)))
@@ -138,8 +221,8 @@ function readPage(state, { gaps, drawn, above, kinds }) {
       links += link
       if (!named.has(name)) named.set(name, link)
     }
-  } })
-  tree.iterate({ enter(n) {
+  })
+  each(tree, 0, n => {
     if (n.from < front.length && n.to <= front.length) return false
     if (n.name === 'Note') refs.set(n.from, notes.push(null))
     if (n.name !== 'NoteRef') return
@@ -147,8 +230,20 @@ function readPage(state, { gaps, drawn, above, kinds }) {
     if (!names.has(name)) return
     if (!notes.includes(name)) notes.push(name)
     refs.set(n.from, notes.indexOf(name) + 1)
-  } })
+  })
   const wanted = { pieces: new Map(), properties: null, notes, links }
+  // MyST counts figures through the page, and a reference says what it leads to. The reader works that out from the whole
+  // text. Here it is enough to know when it may come out differently: `sign` changes with what is counted or has a label.
+  const start = front ? front.length + 1 : 0, counted = []
+  let sign = ''
+  if (isMyst) {
+    wanted.page = text.slice(start)
+    const some = [...wanted.page.matchAll(/^[ \t>]*(?:[-*+] +|\d+[.)] +)*(?::{3,}|`{3,}|~{3,}|:[\w-]+:|(?:label|name|kind|enumerat\w+):|#|\([^\s()]+\)=[ \t]*\n).*$/gm)]
+    for (const m of some) if (/\{(?:figure|table|list-table|csv-table)/.test(m[0])) counted.push(m.index + start)
+    const all = some.map(m => m[0]).join('\n')
+    if (!signs.has(all)) signs.set(all, signs.size)
+    sign = signs.get(all)
+  }
 
   /** The reader's drawing of some markdown, or undefined when it hasn't come yet. */
   function ask(markdown, from) {
@@ -159,20 +254,29 @@ function readPage(state, { gaps, drawn, above, kinds }) {
       for (const [at, n] of refs) if (at < from) before = Math.max(before, n)
       key += '\0' + before + notes.slice(0, before + 50).join('\0')
     }
+    if (isMyst && /\{(?:figure|table|list-table|csv-table|ref|numref|eq|button|card)|\]\(#|^[ \t>]*[%(+]/m.test(markdown)) key += `\0${sign} ${counted.filter(at => at < from).length}`
     const got = drawn.get(key)
-    if (!got) wanted.pieces.set(key, { text: markdown, before })
-    return got
+    if (!got) wanted.pieces.set(key, { text: markdown, before, at: Math.max(0, line(from).from - start) })
+    // While a figure's number may have changed, the one from before stays up.
+    return got ?? (isMyst ? latest.get(markdown) : undefined)
   }
 
   // ---- Lines, and the space between blocks ----
   let last = { line: 0, below: above }
+  const quiet = new Set()  // lines that take no space
   /** Puts the space above a block that the page has there. An empty line is most of it already. */
   function place(from, to, [up, down]) {
     const first = line(from).number
     if (first > last.line) {
-      for (let n = last.line + 1; n < first; n++) always.push(styled('gap').range(doc.line(n).from))
+      const blank = []
+      for (let n = last.line + 1; n < first; n++) if (!quiet.has(n)) blank.push(doc.line(n))
       const have = last.line ? 0 : above  // what comes before the box brings its own
-      const px = Math.max(last.below, up) - have - gaps.p[0] * (first - last.line - 1)
+      const page = Math.max(last.below, up) - have, px = page - gaps.p[0] * blank.length
+      if (px < -0.5) {
+        // More empty lines than the page has space for share it, until the cursor is in one.
+        const as = style => blank.map(l => styled('gap', style).range(l.from))
+        add({ from: blank[0].from, to: blank.at(-1).to, isBlock: true, off: as(`line-height: ${page / blank.length}px`), on: as('') })
+      } else always.push(...blank.map(l => styled('gap').range(l.from)))
       if (px > 0.5) {
         always.push(Decoration.widget({ block: true, side: -1, widget: new Shown('gap' + px, () => {
           const e = el('div', { className: 'space' })
@@ -266,7 +370,10 @@ function readPage(state, { gaps, drawn, above, kinds }) {
         const shown = instead(`note ${n} ${words}`, () => el('a', { className: 'footnote-ref', title: words }, el('sup', { textContent: n })))
         return add({ from: c.from, to: c.to, within: own, off: [shown.range(c.from, c.to)], on: [faint.range(c.from, c.to)] })
       }
-      if (name === 'Wiki' || name === 'Formula' || name === 'Image') {
+      const marks = name === 'Link' ? c.node.getChildren('LinkMark') : []
+      // [](#label) reads as what it leads to, and [see %s](#label) as its number, which the reader knows.
+      const isFilled = isMyst && marks.length > 2 && /^\[(?:\s*\]|[^\]]*(?:%s|\{(?:number|name)\}))/.test(text.slice(c.from, c.to))
+      if (name === 'Wiki' || name === 'Formula' || name === 'Image' || name === 'Role' || isFilled) {
         const raw = text.slice(c.from, c.to)
         WIKI.lastIndex = 0
         const m = name === 'Wiki' && WIKI.exec(raw)
@@ -289,7 +396,7 @@ function readPage(state, { gaps, drawn, above, kinds }) {
         item.off.push(Decoration.replace({ widget }).range(c.from, c.to))
         item.on.push(faint.range(c.from, c.to))
         // A picture stays, under its markdown.
-        if (name !== 'Formula') item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + got.key, () => el('span', { className: 'piece under', innerHTML: got.inside })) }).range(c.to))
+        if (name === 'Wiki' || name === 'Image') item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + got.key, () => el('span', { className: 'piece under', innerHTML: got.inside })) }).range(c.to))
         return
       }
       if (name === 'Link' || name === 'Autolink' || name === 'URL') {
@@ -313,9 +420,12 @@ function readPage(state, { gaps, drawn, above, kinds }) {
     if (name && name[1]) add({ from: to - name[0].length, to, within: own, off: [hide.range(to - name[0].length, to)], on: [faint.range(to - name[0].length, to)] })
     else if (name && to - name[0].length === from) always.push(faint.range(from, to))
 
-    // The page runs the lines of a paragraph together. While the cursor is in it, they are lines.
-    if (first.number === end.number || !more) return
+    // The page runs the lines of a paragraph together, and its spaces. While the cursor is in it, they are as they are written.
+    if (!more) return
+    const spaces = [...text.slice(from, to).matchAll(/(?<=\S[ \t])[ \t]+(?=\S)/g)]
+    if (first.number === end.number && !spaces.length) return
     const lines = add({ from, to, within: own })
+    for (const m of spaces) lines.off.push(hide.range(from + m.index, from + m.index + m[0].length))
     for (let n = first.number; n < end.number; n++) {
       const l = doc.line(n), next = doc.line(n + 1), begins = Math.min(more.exec(next.text)[0].length, next.length)
       if (begins) add({ from: next.from, to: next.from + begins - 1, within: own, off: [hide.range(next.from, next.from + begins)], on: [faint.range(next.from, next.from + begins)] })
@@ -367,6 +477,23 @@ function readPage(state, { gaps, drawn, above, kinds }) {
     return false
   }
   const TOP = [0, 0]
+  /** The look of a callout's lines while they are written. */
+  const inBox = (from, to, depth, kind) => l => styled(['callout', depth && 'in', l.number === line(from).number && 'first', l.number === line(to).number && 'last', /^[\s>]*$/.test(l.text) && 'gap'].filter(Boolean).join(' '), depth ? `--d: ${depth}` : '', kind)
+  /** Lines that reading leaves out take no space here either, until the cursor is in them. */
+  function vanish(from, to) {
+    const first = line(from), last = line(to)
+    for (let n = first.number; n <= last.number; n++) quiet.add(n)
+    // Between two empty lines, one of them goes with it, or there would be a space for each.
+    let above = first.number - 1, end = last.to
+    while (quiet.has(above)) above--
+    if ((!above || !doc.line(above).length) && last.number < doc.lines && !doc.line(last.number + 1).length) {
+      quiet.add(last.number + 1)
+      end = doc.line(last.number + 1).to
+    }
+    const nothing = new Shown('nothing', () => el('div', { className: 'piece' }), 0), item = add({ from: first.from, to: end, piece: true, isBlock: true, isUnseen: true })
+    item.off.push(Decoration.replace({ block: true, widget: nothing }).range(first.from, end))
+    eachLine(from, to, l => item.on.push(faint.range(l.from, l.to)))
+  }
   function block(node, depth, margins) {
     const { name } = node
     drawExtra(node.from + 1, depth)
@@ -422,6 +549,7 @@ function readPage(state, { gaps, drawn, above, kinds }) {
         const got = ask(inner(from, to), from)
         if (got && /class="embed"/.test(got.html)) return whole(from, to, depth, 'embed', got, { look: 'text', isBelow: true })
       }
+      if (isFirst && /^<[^]*>\s*$/.test(raw) && ask(inner(from, to), from)?.isEmpty) return vanish(from, to)  // <a name="here"></a>
       const definition = name === 'Paragraph' && DEFINITION.exec(text.slice(from, Math.min(to, from + 310)))
       if (!depth || isFirst) place(from, to, margins ?? gaps.p)
       else last = { line: Math.max(last.line, line(to).number), below: margins[1] }
@@ -453,8 +581,8 @@ function readPage(state, { gaps, drawn, above, kinds }) {
         // A callout keeps its look. Which color a name has is for the reader to say, and kept for while it draws the next one.
         const name = /^>[ \t]*\[!([\w-]{1,40})/.exec(text.slice(from, from + 60))?.[1].toLowerCase(), kind = /^<\w+ class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1]
         if (kind) kinds.set(name, kind)
-        const inBox = l => styled(['callout', depth && 'in', l.number === line(from).number && 'first', l.number === line(to).number && 'last', /^[\s>]*$/.test(l.text) && 'gap'].filter(Boolean).join(' '), style, kinds.get(name))
-        const item = whole(from, to, depth, isCallout ? 'callout' : 'blockquote', got, { look: isCallout && (kind || !got) ? inBox : 'quote' })
+        // A box that begins a quote has more space around it, and that shows outside the quote.
+        const item = whole(from, to, depth, isCallout || /^<blockquote>\s*<(?:div|details|figure) /.test(got?.html) ? 'callout' : 'blockquote', got, { look: isCallout && (kind || !got) ? inBox(from, to, depth, kinds.get(name)) : 'quote' })
         for (const [a, b] of marks) item.on.push(faint.range(a, b))
         for (const p of kids) inline(p, p.from, p.to, item, null)
         return
@@ -470,6 +598,17 @@ function readPage(state, { gaps, drawn, above, kinds }) {
         if (starts.has(line(a).number) || /^\s*>\s*$/.test(line(a).text)) add({ from: line(a).from, to: b - 1, off: [hide.range(a, b)], on: [faint.range(a, b)] })
       }
       for (const p of kids) inline(p, p.from, p.to, null, more)
+      return
+    }
+    if (name === 'Quiet') {
+      const l = line(from)
+      return l.text.slice(0, from - l.from).trim() || (depth && !isFirst) ? always.push(faint.range(from, to)) : vanish(from, to)
+    }
+    if (isDirective(node)) {
+      const got = isFirst || !depth ? ask(inner(from, to), from) : undefined
+      const kind = /^<\w+[^>]*? class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1], first = line(from), end = line(to)
+      const item = whole(from, to, depth, /^<(?:div class=")?(pre|formula|box aside)\b/.exec(got?.html)?.[1] ?? 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: /^<figure[^>]*>\s*<p><img/.test(got?.html) })
+      if (kind) item.on.push(faint.range(from, first.to), ...(end.number > first.number && /^[\s>]*[:`~]{3,}\s*$/.test(end.text) ? [faint.range(end.from, end.to)] : []))
       return
     }
     if (name === 'FencedCode' || name === 'CodeBlock') {
@@ -493,16 +632,19 @@ function readPage(state, { gaps, drawn, above, kinds }) {
     // HTML, up to where everything it opens is closed.
     let end = to, open = 0
     for (let n = node; n; n = n.nextSibling) {
-      if (/^(HTMLBlock|CommentBlock)$/.test(n.name)) for (const m of text.slice(n.from, n.to).matchAll(/<(\/?)(details|div|table|center|blockquote|p|ul|ol|li|dl|figure|tbody|thead|tr|td|th|h[1-6])\b[^>]*?(\/?)>/gi)) open += m[1] ? -1 : m[3] ? 0 : 1
+      if (/^(HTMLBlock|CommentBlock)$/.test(n.name)) for (const m of text.slice(n.from, n.to).replace(/<!--[^]*?(?:-->|$)/g, '').matchAll(/<(\/?)(details|div|table|center|blockquote|p|ul|ol|li|dl|figure|tbody|thead|tr|td|th|h[1-6])\b[^>]*?(\/?)>/gi)) open += m[1] ? -1 : m[3] ? 0 : 1
       if (open <= 0) { end = n.to; break }
     }
+    done = Math.max(done, end)
     const got = ask(inner(from, end), from)
-    if (got && !got.html.trim()) {  // nothing of it shows on the page
-      place(from, to, gaps.p)
-      return eachLine(from, to, l => { if (l.length) always.push(faint.range(l.from, l.to)) })
+    if (got?.isEmpty) {  // nothing of it shows on the page
+      const written = text.slice(from, end)
+      // A comment that isn't closed yet takes in the rest of the text, and that must stay in sight.
+      if (isFirst && written.lastIndexOf('<!--') <= written.lastIndexOf('-->')) return vanish(from, end)
+      place(from, end, gaps.p)
+      return eachLine(from, end, l => always.push(faint.range(l.from, l.to)))
     }
     whole(from, end, depth, /^\s*<(\w+)/.exec(got?.html)?.[1], got)
-    done = Math.max(done, end)
   }
   function listItem(item, depth, number, up) {
     const l = line(item.from), mark = item.firstChild
@@ -517,7 +659,7 @@ function readPage(state, { gaps, drawn, above, kinds }) {
     const it = add({ from: l.from })
     if (box) {
       const at = begins + 1
-      begins += 4
+      begins += 3 + /^[ \t](?:[ \t]+(?=\S))?/.exec(text.slice(begins + 3, l.to))[0].length
       it.off.push(instead('box ' + /x/i.test(box[1]), () => {
         const e = el('input', { type: 'checkbox', checked: /x/i.test(box[1]), className: 'tick' })
         e.setAttribute('aria-label', 'Done')
@@ -639,13 +781,16 @@ async function offerPages(cx) {
  */
 async function openTyping({ text, isPlain, above, panel, draw, changed }) {
   const { EditorState, EditorView, StateEffect, StateField, Transaction } = CM
-  const shared = { gaps: measureGaps(), drawn: new Map(), above, kinds: new Map() }
-  const { drawn } = shared
+  const shared = { gaps: measureGaps(), drawn: new Map(), above, kinds: new Map(), signs: new Map(), latest: new Map() }
+  const { drawn, latest } = shared
   /** Gets the pieces the reader hasn't drawn yet. */
-  async function fetchPieces({ pieces, properties, notes, links }) {
-    const got = await draw({ pieces: [...pieces.values()], notes, links, properties: properties?.[1] })
+  async function fetchPieces({ pieces, properties, notes, links, page }) {
+    const got = await draw({ pieces: [...pieces.values()], notes, links, page, properties: properties?.[1] })
     let n = 0
-    for (const key of pieces.keys()) keep(key, got.pieces[n++])
+    for (const [key, { text }] of pieces) {
+      keep(key, got.pieces[n++])
+      if (page && drawn.has(key)) latest.set(text, drawn.get(key))
+    }
     if (properties) keep(properties[0], got.properties)
   }
   const isWanting = state => { const { pieces, properties } = state.field(looks).wanted; return pieces.size > 0 || !!properties }
@@ -654,15 +799,17 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const t = el('template')
     t.innerHTML = html
     const only = t.content.children.length === 1 && t.content.firstElementChild
-    const a = t.content.querySelector('a')
+    // Brackets around words with a link in them are no link.
+    const a = only && only.childNodes.length === 1 && only.querySelector(':scope > a')
     drawn.set(key, {
-      key, html, inside: only?.tagName === 'P' ? only.innerHTML : html,
+      key, html, isEmpty: !t.content.textContent.trim() && !t.content.querySelector(':not(a, b, i, em, strong, span, p, div, center)'), inside: only?.tagName === 'P' ? only.innerHTML : html,
       link: a && { className: a.className, attributes: Object.fromEntries(['href', 'title', 'rel'].filter(n => a.hasAttribute(n)).map(n => [n, a.getAttribute(n)])) },
     })
   }
 
   const redraw = StateEffect.define(), hold = StateEffect.define(), wake = StateEffect.define()
-  const touches = (item, state) => state.selection.ranges.some(r => [r.head, r.anchor].some(p => p >= item.from && p <= item.to))
+  // What takes no space also shows when it is anywhere in what is selected, or it could be deleted unseen.
+  const touches = (item, state) => state.selection.ranges.some(r => [r.head, r.anchor].some(p => p >= item.from && p <= item.to) || (item.isUnseen && r.from < item.to && r.to > item.from))
   let hasTouched = false  // until the person does something, the page looks as it did
   /** Which items show as written: none until the page is awake, and the same ones while the mouse is down. */
   function settle(was, state) {
@@ -747,20 +894,27 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const { main } = view.state.selection, { items } = view.state.field(looks, false) ?? {}
     if (!items || !main.empty) return false
     const to = view.moveVertically(main, isDown).head
-    const met = items.filter(i => i.isBlock && (isDown ? i.from > main.head && i.from <= to : i.to < main.head && i.to >= to)).at(isDown ? 0 : -1)
+    const met = items.filter(i => i.isBlock && (isDown ? i.from > main.head && i.from <= to : i.to < main.head && i.to >= to)).sort((a, b) => a.from - b.from).at(isDown ? 0 : -1)
     if (!met) return false
     const line = view.state.doc.lineAt(isDown ? met.from : met.to), here = view.state.doc.lineAt(main.head)
     view.dispatch({ selection: { anchor: Math.min(line.to, line.from + main.head - here.from) }, scrollIntoView: true, userEvent: 'select' })
     return true
   }
-  const mode = new CM.Compartment(), lock = new CM.Compartment()
+  const mode = new CM.Compartment(), lock = new CM.Compartment(), syntax = new CM.Compartment()
+  const syntaxOf = text => ({ blocks: mystLanguage, words: wordLanguage }[isMyst(text)] ?? language)
+  shared.isMystIn = state => syntax.get(state) !== language
+  // The first ::: in a page makes it a MyST page, and taking the last one out makes it another again.
+  const switchSyntax = EditorState.transactionExtender.of(tr => {
+    const next = tr.docChanged && syntaxOf(tr.newDoc.toString())
+    return next && next !== syntax.get(tr.startState) ? { effects: syntax.reconfigure(next) } : null
+  })
   let plain = isPlain
   const unit = /^\t+(?:[-*+]|\d+[.)]) /m.test(text) ? '\t' : /^ {2}[-*+] /m.test(text) ? '  ' : '    '
   const look = isIt => EditorView.editorAttributes.of({ class: isIt ? 'plain' : 'rich' })
   const start = EditorState.create({
     doc: text,
     extensions: [
-      language, CM.history(), CM.indentUnit.of(unit), EditorState.tabSize.of(4), EditorView.lineWrapping, lock.of([]),
+      syntax.of(syntaxOf(text)), switchSyntax, CM.history(), CM.indentUnit.of(unit), EditorState.tabSize.of(4), EditorView.lineWrapping, lock.of([]),
       CM.search({ top: true, scrollToMatch: range => EditorView.scrollIntoView(range, { y: 'center' }) }),
       EditorView.scrollMargins.of(() => ({ top: 52, bottom: 24 })),  // the bar covers the top
       CM.panels({ topContainer: panel }),
@@ -823,7 +977,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const { state } = view
     if (!state.selection.main.empty && !state.readOnly) view.dispatch(state.replaceSelection(''), { userEvent: 'input.type' })
   }, true)
-  const isPiece = e => e.target.closest('.piece')
+  const isPiece = e => e.target.closest('.piece'), isWithin = (at, item) => item.from <= at && at <= item.to
   view.dom.addEventListener('mousedown', e => {
     if (e.button || plain || !view.contentDOM.contains(e.target)) return
     if (e.target.matches('.tick') || (isCmd(e) && e.target.closest('a'))) return e.preventDefault(), e.stopPropagation()
@@ -844,15 +998,21 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     }
     const piece = isPiece(e)
     if (!piece || !getSelection().isCollapsed) return
-    if (e.target.closest('summary')) return view.focus()  // it folds, and typing goes on
+    if (e.target.closest('summary, .names > button')) {  // it folds or shows another tab, and typing goes on
+      setTimeout(() => view.requestMeasure())
+      return view.focus()
+    }
     enter(piece, e)
   }, true)
   // What opens, closes or loads in a piece changes its height. A box stays the way the person left it.
   const boxes = new Map([...document.querySelectorAll('main > details, main > :not(.embed) details')].map(d => [d.querySelector('summary')?.textContent, d.open]))
-  const restore = () => view.contentDOM.querySelectorAll('.piece details:not([data-seen])').forEach(d => {
-    d.dataset.seen = ''
-    d.open = boxes.get(d.querySelector('summary')?.textContent) ?? d.open
-  })
+  const restore = () => {
+    view.contentDOM.querySelectorAll('.piece details:not([data-seen])').forEach(d => {
+      d.dataset.seen = ''
+      d.open = boxes.get(d.querySelector('summary')?.textContent) ?? d.open
+    })
+    restoreTabs(view.contentDOM)
+  }
   view.dom.addEventListener('toggle', e => { boxes.set(e.target.querySelector('summary')?.textContent, e.target.open); view.requestMeasure() }, true)
   view.dom.addEventListener('scroll', ({ target: l }) => {
     // A line that is already as far as it goes says nothing about the others.
@@ -860,7 +1020,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     aside = l.scrollLeft
     setAside(view)
   }, true)
-  view.dom.addEventListener('load', () => view.requestMeasure(), true)
+  for (const kind of ['load', 'beforematch']) view.dom.addEventListener(kind, () => setTimeout(() => view.requestMeasure()), true)
   new MutationObserver(restore).observe(view.contentDOM, { childList: true, subtree: true })
   restore()
 
@@ -887,11 +1047,13 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     get cursor() { return view.state.selection.main.head },
     set cursor(at) { view.dispatch({ selection: { anchor: at } }) },
     focus: () => view.contentDOM.focus({ preventScroll: true }),
-    /** Scrolls so that the text at `at` is `y` pixels down the window. */
-    pin(at, y) {
+    /** Scrolls so that the text at `at` is `y` pixels down the window. When it is in a drawn piece, `inPiece` says where in that. */
+    pin(at, y, inPiece = () => null) {
+      const drawn = view.state.field(looks, false)?.items.find(i => i.piece && isWithin(at, i))
       for (let n = 0; n < 6; n++) {
+        const piece = drawn && [...view.contentDOM.querySelectorAll('.piece')].find(e => isWithin(view.posAtDOM(e), drawn))
         const box = view.coordsAtPos(at, 1)
-        const off = (box ? box.top : view.documentTop + view.lineBlockAt(at).top) - y
+        const off = ((piece && inPiece(piece)) ?? box?.top ?? view.documentTop + view.lineBlockAt(at).top) - y
         if (Math.abs(off) < 1) break
         scrollBy(0, off)
         view.requestMeasure()

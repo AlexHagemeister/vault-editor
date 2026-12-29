@@ -1,7 +1,7 @@
 // Keeps the page up with its file: when Claude or anything else changes it, the
 // new text is drawn in place and what changed is lit once it is on screen. Waits while
 // something is being written or selected, and tells the editor when its file changes. Also the button that opens the file in its app.
-// Uses here, base, pathUrl and el from reader.js, isWriting's writer, drawMarks and
+// Uses here, base, pathUrl, el, hiddenBy, buttonOf and restoreTabs from reader.js, isWriting's writer, drawMarks and
 // drawTray from comments.js, and ask, editing and editButton from editor.js.
 const LOOK_MS = 1500
 let stamp = document.body.dataset.stamp
@@ -16,28 +16,29 @@ function wrapLoose(root) {
     box.append(n)
   }
 }
-// A block's HTML as it came: a box the person opened, or one lit before, is still the same.
+// A block's HTML as it came: a box or a tab the person opened, or one lit before, is still the same.
 const html = e => {
   const copy = e.cloneNode(true)
-  for (const x of [copy, ...copy.querySelectorAll('.fresh, details')]) {
+  for (const x of [copy, ...copy.querySelectorAll('.fresh, details, .tab, .names > button')]) {
     x.classList.remove('fresh')
     if (!x.classList.length) x.removeAttribute('class')
     if (x.matches('details')) x.removeAttribute('open')
+    if (x.matches('.tab')) ['hidden', 'id'].forEach(a => x.removeAttribute(a))
+    if (x.matches('button')) ['aria-selected', 'aria-controls', 'tabindex'].forEach(a => x.removeAttribute(a))
   }
   return copy.outerHTML
 }
 // The same words may only have another footnote number.
 const lookOf = e => html(e).replace(/ (id|href)="#?fn[^"]*"|<sup>\d+<\/sup>/g, '')
-const ROWS = 'li, tr'
-/** Lights a new block, or in a list or table that was there before only its new rows. */
+const ROWS = 'li, tr, .tab > *, .grid > *'
+/** Lights a new block, or in a list, a table or tabs that were there before only what is new in it. */
 function light(e, known) {
   if (known.has(lookOf(e))) return
   const rows = [...e.querySelectorAll(ROWS)], fresh = rows.filter(x => !known.has(lookOf(x)))
   const some = fresh.length && fresh.length < rows.length ? fresh.filter(x => !fresh.some(y => y !== x && x.contains(y))) : [e]
   for (const x of some) {
-    // Inside a closed box nothing can be seen, so the box is lit instead.
-    let shown = x
-    for (let d = x.parentElement?.closest('details'); d; d = d.parentElement?.closest('details')) if (!d.open) shown = d
+    // Inside a closed box or tab nothing can be seen, so the box or the tab's name is lit instead.
+    const box = x.parentElement && hiddenBy(x.parentElement), shown = box ? (box.matches('.tab') && buttonOf(box)) || box : x
     unseen.add(shown)
     watch.observe(shown)
   }
@@ -95,6 +96,7 @@ function redraw(fresh) {
   }
   const isOpenNow = new Map(boxes(article).map(([name, d]) => [name, d.open]))
   for (const [name, d] of boxes(fresh)) d.open = isOpenNow.get(name) ?? d.open
+  restoreTabs(fresh)
   // Hold the page still by the first thing on screen that stays: a block, or a row of a list or table that changed.
   const isBelowTop = e => e.getBoundingClientRect().bottom > 0
   const newRows = Map.groupBy(next.filter(e => !stays.has(e)).flatMap(e => [...e.querySelectorAll(ROWS)]), lookOf)

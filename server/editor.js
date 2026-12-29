@@ -2,7 +2,7 @@
 // loads when someone edits. Here is what goes around it: the file, its version, drafts, and staying at the same place.
 // The reader refuses a save when the file changed after it was opened, and what
 // you typed is kept in this browser until it is saved or thrown away.
-// Uses el, remark, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
+// Uses el, remark, reveal, base, drafts, isCmd, keys, saved, pathUrl, urlOf, here, finder and hideCard from reader.js, and copy, isWriting,
 // closeWriter, article, textMap and closeHint from comments.js.
 const nonce = document.currentScript.nonce  // which lets the page load typing.js too
 const editButton = document.getElementById('edit')
@@ -49,11 +49,15 @@ function lettersOf(text) {
   for (const m of text.matchAll(/[\p{L}\p{N}]/gu)) for (let i = 0; i < m[0].length; i++) at.push(m.index + i)
   return { at, text: at.map(i => text[i]).join('') }
 }
+/** What the page doesn't show as it is written: comments, properties, the marks of lists, addresses, and MyST's names, options and labels. */
+const UNSEEN = /<!--[^]*?(?:-->|$(?![^]))|(?<![^])---\n[^]*?\n---$|^[ \t>]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\])?|\]\([^()\n]*\)|\{[\w-]+\}|^[ \t]*(?::[\w-]+:.*|\([^\s()]+\)=[ \t]*|%(?!%).*)$/gm
+/** A page's text with spaces there, so that words are found across them. Everything else stays where it is. */
+const seenOf = text => text.replace(UNSEEN, s => s.replace(/\S/g, ' '))
 /** Where the words around `at` in `shown` are in `source`: of several places, the one nearest `part` of the way through. Null when they aren't there. */
 function spot(shown, at, source, part) {
   const a = lettersOf(shown), b = lettersOf(source), after = a.at.findIndex(i => i >= at), k = after < 0 ? a.at.length : after
   // The words that follow say it best. An address in between hides them, so then the ones before.
-  const sizes = [64, 32, 16, 8], tries = [...sizes.map(n => [k, n]), ...sizes.flatMap(n => [[k - (n >> 1), n], [k - n, n]]), [k, 4], [k - 4, 4]]
+  const sizes = [200, 64, 32, 16, 8], tries = [...sizes.map(n => [k, n]), ...sizes.flatMap(n => [[k - (n >> 1), n], [k - n, n]]), [k, 4], [k - 4, 4]]
   for (const [start, size] of tries) {
     if (start < 0 || start + size > a.at.length) continue
     const words = a.text.slice(start, start + size), guess = part * b.at.length
@@ -66,8 +70,18 @@ function spot(shown, at, source, part) {
   }
   return null
 }
+/** The letter at `at` in what `textMap` gives of a part of the page: its text node, and how far down the window it is. */
+function letterAt(map, at) {
+  const i = at === null ? -1 : map.nodes.findLastIndex(([start]) => start <= at)
+  if (i < 0) return null
+  const [start, node] = map.nodes[i], r = new Range()
+  r.setStart(node, at - start)
+  r.setEnd(node, Math.min(node.length, at - start + 1))  // with nothing in it, it would be on the line before a wrap
+  return { node, get y() { return r.getBoundingClientRect().top } }
+}
 const TOP = 48  // the bar covers what is above
-/** The first words on screen in `root`: { text, at } says which, `part` how far through they are, and `y` how far down the window. */
+/** The first words on screen in `root`: { text, at } says which, `part` how far through they are, `y` how far down the window, and
+ * `node` and `offset` where they are on the page. */
 function wordsOnScreen(root) {
   const { nodes, text } = textMap(root), starts = new Map(nodes.map(([start, node]) => [node, start]))
   const picked = getSelection(), found = (node, offset) => {
@@ -76,7 +90,7 @@ function wordsOnScreen(root) {
     r.setStart(node, offset)
     r.setEnd(node, offset + 1)
     const y = r.getBoundingClientRect().top, at = starts.get(node) + offset
-    return y >= TOP && y < innerHeight - 40 ? { text, at, part: at / text.length, y } : null
+    return y >= TOP && y < innerHeight - 40 ? { text, at, part: at / text.length, y, node, offset } : null
   }
   if (!picked.isCollapsed) {  // someone who selected a word wants to change that one
     const r = picked.getRangeAt(0), got = found(r.startContainer, r.startOffset)
@@ -84,7 +98,7 @@ function wordsOnScreen(root) {
   }
   const x = root.getBoundingClientRect().left + parseFloat(getComputedStyle(root).paddingLeft) + 1
   // Plain text first: what is drawn as a piece only lines up as a whole.
-  for (const skip of ['pre, table, .callout, .formula, math, details', 'math']) {
+  for (const skip of ['pre, table, .callout, .formula, math, details, .fig, .tabs, .box', 'math']) {
     for (let y = TOP; y < innerHeight - 40; y += 6) {
       for (const dx of [0, 45, 90]) {
         const c = caretAt(x + dx, y)
@@ -243,6 +257,14 @@ async function startEditing() {
 
   // Where the person is, right before the page changes over.
   const y = scrollY, words = wordsOnScreen(article)
+  // In a table or a figure, which the editor draws whole, their place in it is what to go by.
+  const block = words && [...article.children].find(e => e.contains(words.node)), own = block && textMap(block)
+  const inBlock = own && own.nodes.find(([, node]) => node === words.node)[0] + words.offset
+  const inPiece = piece => {
+    if (!own) return null
+    const map = textMap(piece)
+    return letterAt(map, map.text === own.text ? inBlock : spot(own.text, inBlock, map.text, inBlock / own.text.length))?.y
+  }
   closeHint()
   document.body.classList.add('editing')
   for (const e of [...article.childNodes]) if (e !== title && !(e.matches?.('.path, .back'))) e.remove()
@@ -277,9 +299,9 @@ async function startEditing() {
   }
   // Start at the words that were on screen, and keep them where they were, so that what is typed goes where the person is looking.
   const top = text.match(/^---\n[^]*?\n---[ \t]*\n+/)?.[0].length ?? 0
-  const at = words && spot(words.text, words.at, text, words.part)
+  const at = words && spot(words.text, words.at, seenOf(text), words.part)
   area.cursor = at ?? (y < 50 ? top : text.indexOf('\n', y / Math.max(1, document.body.scrollHeight) * text.length) + 1)
-  if (at !== null && y > 0) area.pin(at, words.y)
+  if (at !== null && y > 0) area.pin(at, words.y, inPiece)
   area.focus()
 }
 
@@ -301,13 +323,11 @@ const before = saved('scroll')
 if (before) {
   try { localStorage.removeItem(base + ' scroll') } catch {}
   if (before.here === here) {
-    const map = textMap(), at = before.text ? spot(before.text, before.at, map.text, before.part) : null
-    const i = at === null ? -1 : map.nodes.findLastIndex(([start]) => start <= at)
-    if (i < 0) scrollTo(0, before.scroll ?? before.part * document.body.scrollHeight)
+    const map = textMap(), letter = letterAt(map, before.text ? spot(before.text, before.at, map.text, before.part) : null)
+    if (!letter) scrollTo(0, before.scroll ?? before.part * document.body.scrollHeight)
     else {
-      const r = new Range()
-      r.setStart(map.nodes[i][1], at - map.nodes[i][0])
-      scrollBy(0, r.getBoundingClientRect().top - before.y)
+      reveal(letter.node.parentElement)
+      scrollBy(0, letter.y - before.y)
     }
   }
   addEventListener('load', () => setTimeout(() => { history.scrollRestoration = 'auto' }))

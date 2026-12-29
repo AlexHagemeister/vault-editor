@@ -4,7 +4,9 @@ Only markdown, pictures and PDFs count, and nothing in hidden folders except .cl
 """
 import hashlib, html, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
+from bisect import bisect_left
 
+import myst
 from render import IMAGES, anchor, drawer, excerpt, named_links, piece
 
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
@@ -58,8 +60,11 @@ def title_of(props, text, rel):
     m = re.search(r'''^title:\s*(["']?)(.*?)\1\s*$''', props, re.M)
     if m and m[2]:
         return m[2]
-    first = re.match(r'\s*#[ \t]+(.+)', text)
-    return first and plain(first[1]) or bare(os.path.basename(rel))
+    first = re.match(r'((?:[^\S\n]*(?:\([^\s()]+\)=[ \t]*|\+\+\+.*|%.*)?\n)*)[^\S\n]*#[ \t]+(.+)', text)
+    # MyST may have labels and comments before it.
+    if first and first[1].strip() and myst.is_myst(text) != 'blocks':
+        first = None
+    return first and plain(first[2]) or bare(os.path.basename(rel))
 
 
 def plain(text):
@@ -398,16 +403,21 @@ class Folder:
                 return None
             shared['room'] -= len(part)
             return part
-        return drawer(find, embed)
+
+        def title(to):
+            doc = self.docs().get(to)
+            return doc.title if doc else bare(os.path.basename(to))
+        return drawer(find, embed, title)
 
     def pieces(self, rel, asked):
         """Parts of a page being edited, as HTML, for the editor to show in place of their markdown: {"pieces": [{"text",
-        "before"}], "links", "notes"}, as `piece` in render.py takes them."""
+        "before"}], "links", "notes"}, as `piece` in render.py takes them. With MyST in it, also the whole text as "page", since figures
+        are counted through it, and where in it each part begins as "at"."""
         try:
-            links, notes = asked['links'], asked['notes']
-            some = [(p['text'], p['before']) for p in asked['pieces']]
-            if not (isinstance(links, str) and isinstance(notes, list) and all(n is None or isinstance(n, str) for n in notes)
-                    and all(isinstance(t, str) and type(n) is int and n >= 0 for t, n in some)):
+            links, notes, page = asked['links'], asked['notes'], asked.get('page', '')
+            some = [(p['text'], p['before'], p.get('at', 0)) for p in asked['pieces']]
+            if not (isinstance(links, str) and isinstance(page, str) and isinstance(notes, list) and all(n is None or isinstance(n, str) for n in notes)
+                    and all(isinstance(t, str) and type(n) is int and n >= 0 and type(at) is int and at >= 0 for t, n, at in some)):
                 raise TypeError
         except (KeyError, TypeError):
             raise Refused(400, 'Those weren\u2019t parts of a page.')
@@ -417,9 +427,16 @@ class Folder:
         except Exception:  # then the parts show without them
             links = {}
 
-        def one(text, before):
+        try:
+            known = myst.survey(draw, page)
+        except Exception:
+            known = None
+        # JavaScript counts an emoji and the like as two characters. These are the places of theirs, as it counts them.
+        wide = [i + n for n, i in enumerate(i for i, c in enumerate(page) if c > '\uffff')]
+
+        def one(text, before, at):
             try:
-                return piece(draw, text, links, notes, before)
+                return piece(draw, text, links, notes, before, known and myst.at_part(known, at - bisect_left(wide, at)))
             except Exception:  # one part that can't be drawn stays as it is written, and the others show
                 return None
         return [one(*p) for p in some]

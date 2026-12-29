@@ -309,6 +309,8 @@ def excerpt(body, at=''):
     """A page's HTML for showing inside another: from the heading or block with the id `at` if there is one,
     without footnotes or ids, which would clash with the other page's."""
     body = body.split('<section id="footnotes"')[0]
+    # A MyST label sits in the heading it is for.
+    body = re.sub(rf'(<h[1-6] id=")[^"]*">(?=<span id="{re.escape(html.escape(at))}">)', lambda m: f'{m[1]}{html.escape(at)}">', body) if at else body
     part = re.search(rf'<([a-z][a-z0-9]*)\b[^>]*? id="{re.escape(html.escape(at))}"[^>]*>', body) if at else None
     if part and re.match('h[1-6]$', part[1]):
         end = re.compile(rf'<h[1-{part[1][1]}] id="').search(body, part.end())
@@ -323,17 +325,28 @@ def excerpt(body, at=''):
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
 
 
-def drawer(find, embed=None):
-    """What turns markdown into HTML: a function of the text, and of the `env` mistune keeps notes and named links in."""
-    page = Page(find, embed)
-    md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian])
-    page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
-    page.register('formula', _formula)
-    page.register('footnote_ref', _ref)
-    page.register('footnote_item', _item)
-    page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')
+def drawer(find, embed=None, title=None):
+    """What turns markdown into HTML: a function of the text, and of the `env` mistune keeps notes and named links in.
+    `title` gives the title of the page at a path."""
+    import myst  # which is made of the parts above
+
+    def reader(page, *more):
+        md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian, *more])
+        page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
+        page.register('formula', _formula)
+        page.register('footnote_ref', _ref)
+        page.register('footnote_item', _item)
+        page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')
+        return md
+    readers = {}
 
     def draw(text, env=None):
+        is_myst = (env or {}).get('myst', None)
+        if is_myst is None:
+            is_myst = myst.is_myst(text)
+        if is_myst not in readers:
+            readers[is_myst] = reader(myst.MystPage(find, embed, title), {'words': myst.words, 'blocks': myst.blocks}[is_myst]) if is_myst else reader(Page(find, embed))
+        md = readers[is_myst]
         state = md.block.state_cls()
         state.env.update(env or {})
         return md.parse(text, state)[0]
@@ -347,10 +360,11 @@ def named_links(draw, text):
     return env['ref_links']
 
 
-def piece(draw, text, links=None, notes=(), before=0):
+def piece(draw, text, links=None, notes=(), before=0, more=None):
     """Part of a page as the whole page would show it, for the editor. `links` are the page's named links, from `named_links`.
-    `notes` are the names of its footnotes in the order they are numbered, and `before` how many of them come before this part."""
+    `notes` are the names of its footnotes in the order they are numbered, and `before` how many of them come before this part.
+    `more` is what a part of a page with MyST needs to know of the page (`at_part` in myst.py)."""
     names = [f'\0{i}' if n is None else unikey(n) for i, n in enumerate(notes)]
     earlier = names[:before]
-    env = {'ref_links': dict(links or {}), 'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
+    env = {**(more or {'myst': ''}), 'ref_links': dict(links or {}), 'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': earlier, 'footnote_indexes': {n: i for i, n in enumerate(earlier)}}
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(text, env).split('<section id="footnotes"')[0])

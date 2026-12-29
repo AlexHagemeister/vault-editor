@@ -104,6 +104,77 @@ document.addEventListener('keydown', e => {
 })
 document.addEventListener('keyup', e => { if (/^(Meta|Control)$/.test(e.key) && document.getElementById('editor')) hideCard() })
 
+// ---- Tabs, and what is folded away ----
+const namesOf = set => [...set.querySelectorAll(':scope > .names > button')]
+const keyOf = set => namesOf(set).map(b => b.dataset.sync).join('\n')
+const chosen = new Map()  // which tab was last opened, by the names of all in its set
+/** Shows the tab at place `n` of a set. */
+function showTab(set, n) {
+  const names = namesOf(set)
+  chosen.set(keyOf(set), n)
+  names.forEach((b, i) => { b.setAttribute('aria-selected', i === n); b.tabIndex = i === n ? 0 : -1 })
+  // Not simply hidden: the browser's own search finds words in there, and says so before it goes to them (`beforematch`).
+  set.querySelectorAll(':scope > .tab').forEach((tab, i) => (i === n ? tab.removeAttribute('hidden') : tab.setAttribute('hidden', 'until-found')))
+}
+/** Opens a tab, and those of the same name in other sets. What was clicked stays where it is. */
+function openTab(button) {
+  const y = button.getBoundingClientRect().top, isIt = b => b.dataset.sync === button.dataset.sync
+  for (const set of document.querySelectorAll('.tabs')) {
+    // A set around this one stays as it is, or it could close over it.
+    const names = set.contains(button) ? [] : namesOf(set)
+    if (names.some(isIt) && !names.some(b => isIt(b) && b.ariaSelected === 'true')) showTab(set, names.findIndex(isIt))
+  }
+  const own = button.closest('.tabs')
+  showTab(own, namesOf(own).indexOf(button))  // by its place, since two tabs may have the same name
+  scrollBy(0, button.getBoundingClientRect().top - y)
+}
+let tabCount = 0
+/** Gets tabs that were just drawn ready: says which name is for which, lets the Tab key stop once in a set, and opens again what was open. */
+function restoreTabs(root) {
+  for (const set of root.querySelectorAll('.tabs')) {
+    const names = namesOf(set), tabs = set.querySelectorAll(':scope > .tab')
+    names.forEach((b, i) => {
+      tabs[i].id ||= `tab-${++tabCount}`
+      b.setAttribute('aria-controls', tabs[i].id)
+      b.tabIndex = b.ariaSelected === 'true' ? 0 : -1
+    })
+    if (chosen.has(keyOf(set))) showTab(set, chosen.get(keyOf(set)))
+  }
+}
+restoreTabs(document)
+const buttonOf = tab => namesOf(tab.parentElement)[[...tab.parentElement.querySelectorAll(':scope > .tab')].indexOf(tab)]
+/** The closed box or tab that hides something, the outermost one, or null. */
+function hiddenBy(e) {
+  let found = null
+  for (let x = e; x; x = x.parentElement) {
+    if (x.matches('.tab[hidden]') || (x.matches('details:not([open])') && !x.querySelector(':scope > summary')?.contains(e))) found = x
+  }
+  return found
+}
+function reveal(e) {
+  // One that stays closed ends it.
+  for (let box, last; (box = hiddenBy(e)) && box !== last; last = box) box.matches('.tab') && buttonOf(box) ? openTab(buttonOf(box)) : box.matches('details') ? box.open = true : box.removeAttribute('hidden')
+}
+document.addEventListener('click', e => { const b = e.target.closest('.names > button'); if (b) openTab(b) })
+document.addEventListener('beforematch', e => { if (e.target.matches('.tab')) openTab(buttonOf(e.target)) })
+document.addEventListener('keydown', e => {
+  if (!e.target.matches('.names > button') || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  const names = namesOf(e.target.closest('.tabs')), n = names.indexOf(e.target)
+  const to = { ArrowLeft: n - 1, ArrowRight: (n + 1) % names.length, Home: 0, End: -1 }[e.key]
+  if (to === undefined) return
+  e.preventDefault()
+  openTab(names.at(to))
+  names.at(to).focus()
+})
+// A link to something in a closed tab or box opens it.
+function goToHash() {
+  let e
+  try { e = document.getElementById(decodeURIComponent(location.hash.slice(1))) } catch { return }  // like #%zz, which can't be read
+  if (e && hiddenBy(e)) { reveal(e); e.scrollIntoView() }
+}
+addEventListener('hashchange', goToHash)
+goToHash()
+
 // ---- A few words under the buttons at the top right ----
 let quiet
 /** Says it until something else is said, or for `ms`. */

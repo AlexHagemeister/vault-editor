@@ -94,6 +94,62 @@ details[open] > summary:not(.title)::before, details[open] > summary.title::afte
 .formula { display: block; overflow: auto hidden; margin: 1em 0; padding: .3em 0; text-align: center; }
 math { font-size: 1.08em; font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', math; }
 
+/* MyST (myst.py): figures, tabs, grids and cards, asides, and blocks that aren't known. All have the space of a callout around them. */
+.fig, .tabs, .box { display: flow-root; margin: 1.2em 0; }
+:is(.fig, .tabs, .tab, .box) > :first-child { margin-top: 0; }
+:is(.fig, .tabs, .tab, .box) > :last-child { margin-bottom: 0; }
+.fig { text-align: center; }
+.fig[data-align=left] { text-align: left; }
+.fig[data-align=right] { text-align: right; }
+.fig img { vertical-align: top; }
+.fig img + img { margin-top: .4em; }
+.fig pre, .fig td, .fig th:not([align]) { text-align: left; }
+.fig > * { margin: .6em 0; }
+figcaption { width: fit-content; font-size: .85em; line-height: 1.5; color: var(--soft); text-align: left; }
+.fig:not([data-align]) > :is(figcaption, table) { width: fit-content; max-width: 100%; margin-inline: auto; }
+.fig[data-align=right] > :is(figcaption, table) { width: fit-content; max-width: 100%; margin-left: auto; }
+figcaption b { color: var(--text); font-weight: 600; }
+figcaption > p { margin: .5em 0; }
+figcaption > p:first-child { margin-top: 0; }
+figcaption > p:last-child { margin-bottom: 0; }
+.names { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.names button { margin-bottom: -1px; padding: .35em .8em; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--soft); font-size: .9em; }
+.names button:hover { background: none; color: var(--text); }
+.names button[aria-selected=true] { border-bottom-color: var(--link); color: var(--text); }
+.names button:focus-visible { outline-offset: -2px; }
+.tab:not([hidden]) { display: flow-root; }
+.names ~ .tab:not([hidden]) { margin-top: .8em; }
+/* On paper nothing can be opened, so every tab shows, below its name. */
+@media print {
+  .names { display: none; }
+  .tabs > .tab { display: flow-root; content-visibility: visible; margin-top: .8em; }
+  .tab::before { content: attr(aria-label); font-weight: 600; }
+}
+/* As many columns as the page asks for, or fewer when they would be too narrow to read. */
+.grid { --n: 2; display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, max(11rem, (100% - (var(--n) - 1) * .8rem) / var(--n))), 1fr)); }
+.grid[data-columns="1"] { --n: 1; }
+.grid[data-columns="3"] { --n: 3; }
+.grid[data-columns="4"] { --n: 4; }
+.grid > * { min-width: 0; margin: 0; }
+.card { padding: .7rem 1rem; border: 1px solid var(--line); border-radius: 8px; }
+.box > .title { font-weight: 600; margin: 0 0 .4em; }
+.box > .title + * { margin-top: .4em; }
+.card > :is(.head, .foot) { margin: .7rem 0 0; font-size: .85em; color: var(--soft); }
+.card > .head { margin: 0 0 .5rem; }
+.box.aside { padding: .7rem 1rem; font-size: .92em; background: var(--side); border-radius: 8px; }
+.other { padding: .5rem 1rem .7rem; border: 1px dashed var(--line); border-radius: 8px; }
+.other > .path { margin-bottom: .4em; }
+.other > .path span { margin-left: .5em; }
+.callout[data-kind=plain] { --kind: var(--line); background: none; border: 1px solid var(--line); }
+.callout[data-kind=plain] > .title { color: var(--text); }
+:is(.callout[data-kind=plain], .callout[data-icon=no]) > .title { padding-left: 0; }
+:is(.callout[data-kind=plain], .callout[data-icon=no]) > .title::before { display: none; }
+[data-look=button], .button { display: inline-block; padding: .1em .75em; font-size: .9em; background: var(--side); border: 1px solid var(--line); border-radius: 6px; }
+[data-look=button]:hover { background: var(--on); text-decoration: none; }
+.term { border-bottom: 1px dotted var(--faint); }
+.key { padding: .1em .4em; font: .82em/1.4 var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; }
+.caps { font-variant: small-caps; }
+
 .fresh { animation: fresh 3.5s ease-out; border-radius: 4px; }
 @keyframes fresh { from, 30% { background-color: #ffd54a55; box-shadow: 0 0 0 .35rem #ffd54a55; } to { background-color: transparent; box-shadow: 0 0 0 .35rem transparent; } }
 @media (prefers-reduced-motion: reduce) { .fresh { animation: none; box-shadow: -.4rem 0 0 -.15rem #ffd54a; } }
@@ -226,12 +282,13 @@ main { padding-bottom: 4rem; }
 #editor .piece { white-space: normal; cursor: text; }
 #editor div.piece { display: flow-root; }
 #editor span.under { display: block; }
+#editor .src > .under { padding: .6rem 0; font: 17px/1.65 -apple-system, system-ui, sans-serif; }
 #editor div.piece > * { margin-top: 0; margin-bottom: 0; }
-#editor div.piece > :is(.embed, blockquote) > :first-child { margin-top: 0; }
-#editor div.piece > :is(.embed, blockquote) > :last-child { margin-bottom: 0; }
+#editor div.piece > :is(.embed, blockquote, div:not([class])) > :first-child { margin-top: 0; }
+#editor div.piece > :is(.embed, blockquote, div:not([class])) > :last-child { margin-bottom: 0; }
 /* What CodeMirror puts beside a drawn piece, for the cursor. A line must not grow with it, or break at it. */
 #editor .cm-widgetBuffer { height: .85em; }
-#editor .cm-widgetBuffer:not(.cm-line > :first-child, .cm-line > :last-child) { position: absolute; }
+#editor .cm-widgetBuffer:not(.cm-line > :first-child, .cm-line > :last-child), #editor span:empty + .cm-widgetBuffer { position: absolute; }
 #editor .piece img { cursor: pointer; }
 #editor .cm-panels, #tools .cm-panels { background: none; color: inherit; border: 0; }
 #tools .cm-search { margin-top: .2rem; padding: .4rem 1.6rem .4rem .5rem; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }
