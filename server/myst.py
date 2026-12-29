@@ -1,0 +1,560 @@
+"""MyST, the markdown of technical docs: figures, tables, notes, tabs, cards, and references to them (mystmd.org/guide).
+
+Only for a page that has a sign of MyST in it (`is_myst`), so other pages are drawn as if this file weren't here.
+Blocks become tokens for mistune, `number` then walks them in page order to count figures and find what has a label,
+and the words in between are read last, so a reference may come before what it names.
+
+What a page says is only ever put in as text, or goes through the page's own `link` and `image`.
+An option that ends up in the HTML is a number, or one of a few words known here.
+"""
+import csv, html, re
+from urllib.parse import unquote
+
+from formula import to_mathml
+from mistune.util import striptags
+from render import CALLOUTS, IMAGES, Page, slug
+
+ROLES = 'ref numref eq doc download button term abbr abbreviation math sub subscript sup superscript kbd keyboard u underline del delete sc smallcaps'
+ROLE = r'\{(?P<role_name>' + ROLES.replace(' ', '|') + r')\}(?P<ticks>`{1,3})(?!`)(?P<role_text>[^`]{1,2000})(?P=ticks)(?!`)'
+DIRECTIVE = r'^(?P<fence_in> {0,3})(?P<fence>:{3,}|`{3,}|~{3,})[ \t]*\{(?P<fence_head>[^}\n]{1,500})\}(?P<fence_arg>[^\n]*)$'
+TARGET = r'^ {0,3}\((?P<label_name>[^\s()]{1,200})\)=[ \t]*(?:\n|$)'
+# A comment, and where a page is cut into parts.
+COMMENT = r'^ {0,3}%(?!%)[^\n]*(?:\n|$)'
+CUT = r'^ {0,3}\+\+\+(?:[ \t][^\n]*)?(?:\n|$)'
+SIGN = re.compile(r'^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}[ \t]*\{[^}\n]+\}|(?:`{3,}|~{3,})[ \t]*\{[^}`\n]+\}[^`\n]*$)|^[ \t>]*\([^\s()]{1,200}\)=[ \t]*$|\{(?:'
+                  + ROLES.replace(' ', '|') + r')\}`+[^`]|\[\]\(#', re.M)
+
+NOTES = 'note tip hint important attention caution warning danger error seealso'.split()
+TABLES = 'table list-table csv-table'.split()
+CODE = 'code code-block code-cell sourcecode'.split()
+SMALL = {'sub': 'sub', 'subscript': 'sub', 'sup': 'sup', 'superscript': 'sup', 'kbd': 'kbd', 'keyboard': 'kbd', 'u': 'u', 'underline': 'u',
+         'del': 'del', 'delete': 'del', 'sc': 'span class="caps"', 'smallcaps': 'span class="caps"'}
+# A paragraph with nothing but pictures in it.
+PICTURES = re.compile(r'(?:\s|!\[[^\]\n]*\]\([^)\n]*\)|!\[\[[^\]\n]*\]\]|<img\b[^>]*>)+$')
+PICTURE = re.compile(r'!\[|<img\b')
+NO = ('false', 'no', 'off', '0')
+
+
+def is_myst(text):
+    return bool(SIGN.search(text))
+
+
+# ---- Reading a block ----
+class Block:
+    """One ::: or ``` block with a {name}: its `arg`, the words after the name; its `options`; and its `body`, the lines in it."""
+
+    def __init__(self, parser, state, head, arg, body, is_code):
+        self.parser, self.state, self.arg, self.is_code = parser, state, arg.strip(), is_code
+        self.name, self.options = read_head(head)
+        more, self.body = read_options(body)
+        for key, value in more.items():
+            self.options[key] = f'{self.options[key]} {value}' if key == 'class' and key in self.options else self.options.get(key, value)
+        self.classes = self.options.get('class', '').split()
+
+    def option(self, *names):
+        return next((self.options[n] for n in names if n in self.options), '')
+
+    def is_on(self, name):
+        return name in self.options and self.options[name].lower() not in NO
+
+    def parse(self, text=None):
+        """The body, or some other lines, as tokens."""
+        child = self.state.child_state((self.body if text is None else text).rstrip('\n') + '\n')
+        self.parser.parse(child)
+        return [t for t in child.tokens if t['type'] != 'blank_line']
+
+
+def read_head(head):
+    """{name .class #label key="value"}, as a name and options."""
+    name, options = '', {}
+    for key, quoted, bare, word in re.findall(r'([\w-]+)=(?:"([^"]*)"|(\S+))|(\S+)', head):
+        if key:
+            options[key] = quoted or bare
+        elif word[0] == '.':
+            options['class'] = f'{options.get("class", "")} {word[1:]}'.strip()
+        elif word[0] == '#':
+            options['label'] = word[1:]
+        else:
+            name = name or word
+    return name or 'div', options
+
+
+def read_options(body):
+    """The options a body begins with, and the rest: lines like `:key: value`, or `key: value` between two lines of ---."""
+    lines, options = body.split('\n'), {}
+    n = 0
+    if lines[0].rstrip() == '---':
+        end = next((i for i, line in enumerate(lines) if i and line.rstrip() == '---'), None)
+        last = None
+        for line in lines[1:end] if end else []:
+            m = re.match(r'([\w-]+):(?:\s+(.*))?$', line)
+            if m:
+                last = m[1]
+                options[last] = re.sub(r'''^(["'])(.*)\1$''', r'\2', (m[2] or '').strip())
+            elif last:
+                options[last] = f'{options[last]} {line.strip()}'.strip()
+        n = end + 1 if end else 0
+    else:
+        while n < len(lines):
+            m = re.match(r':([^:\s]+):(?:\s+(.*))?\s*$', lines[n])
+            if not m:
+                break
+            options.setdefault(m[1], (m[2] or '').strip())
+            n += 1
+    return options, '\n'.join(lines[n:])
+
+
+def token(type, children=(), text=None, **attrs):
+    return {'type': type, 'attrs': attrs, **({'children': list(children)} if text is None else {'text': text})}
+
+
+def parse_directive(parser, m, state):
+    fence, arg = m['fence'], m['fence_arg']
+    if fence[0] == '`' and '`' in m['fence_head'] + arg:
+        return None  # code within a line
+    start = min(m.end() + 1, len(state.src))
+    # As in MyST, it ends at the first line of as many or more. So a block around others needs more than they have.
+    end = re.compile(rf'^ {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*(?:\n|$)', re.M).search(state.src, start)
+    body = state.src[start:end.start() if end else len(state.src)]
+    after = end.end() if end else len(state.src)
+    if m['fence_in']:
+        body = re.sub(rf'^ {{1,{len(m["fence_in"])}}}', '', body, flags=re.M)
+    if state.depth() >= parser.max_nested_level - 1:
+        state.append_token({'type': 'block_code', 'raw': state.src[m.start():after]})
+        return after
+    block = Block(parser, state, m['fence_head'], arg, body, fence[0] != ':')
+    made = MAKE.get(block.name, make_other)(block)
+    label = block.option('label', 'name')
+    if label:
+        made = made if made['type'] in OURS else token('box', [made])
+        made['attrs']['label'] = label
+    if not state.parent:
+        made['at'] = m.start()
+    state.append_token(made)
+    return after
+
+
+def parse_fence(parser, m, state):
+    directive = re.compile(DIRECTIVE, re.M).match(state.src, m.start())
+    return parse_directive(parser, directive, state) if directive else parser.parse_fenced_code(m, state)
+
+
+def parse_target(parser, m, state):
+    state.append_token({'type': 'target', 'raw': m['label_name']})
+    return m.end()
+
+
+def parse_comment(parser, m, state):
+    state.append_token({'type': 'blank_line'})  # which ends the paragraph before it
+    return m.end()
+
+
+def parse_cut(parser, m, state):
+    state.append_token({'type': 'cut'})
+    return m.end()
+
+
+# ---- What each block becomes ----
+def is_path(words):
+    """Whether what comes after {figure} or {table} names a file, and isn't the caption."""
+    return bool(re.match(r'(?:#|https?:)\S+$', words) or words.lower().endswith(IMAGES) or re.match(r'\S*[/.]\w+(?:[?#]\S*)?$', words))
+
+
+def size(value):
+    """A width as the HTML attribute takes it: 300, or 50%."""
+    m = re.match(r'(\d{1,4})(?:\.\d+)?\s*(px|%|r?em)?$', value.strip())
+    n = int(m[1]) if m else 0
+    return '' if not n else f'{min(n, 100)}%' if m[2] == '%' else str(n * 17 if m[2] in ('em', 'rem') else n)
+
+
+def make_figure(b):
+    """A figure or a table: its caption, and what it shows, which may be named after its name or written in it."""
+    is_table = b.name in TABLES
+    words, shown = [], []
+    if b.arg and is_path(b.arg):
+        shown.append({'type': 'shot', 'raw': b.arg, 'attrs': {'alt': b.option('alt'), 'width': size(b.option('width', 'w'))}})
+    elif b.arg:
+        words.append(token('paragraph', text=b.arg))
+    has_caption = is_table and words
+    for t in {'list-table': make_rows, 'csv-table': make_csv}.get(b.name, Block.parse)(b):
+        is_words = t['type'] == 'paragraph' and not PICTURES.match(t['text']) or t['type'] == 'list' and not is_table
+        (words if is_words and not has_caption else shown).append(t)
+    caption = token('caption', words)
+    kind = re.sub(r'[^\w -]', '', b.option('kind')).lower() or ('table' if is_table else 'figure')
+    align = b.option('align')
+    return token('figure', [caption] + shown if is_table else shown + [caption], kind=kind, align=align if align in ('left', 'right') else '',
+                 number='' if b.name == 'image' or b.option('enumerated', 'numbered').lower() in NO else b.option('enumerator') or None)
+
+
+def make_rows(b):
+    """A table written as a list of rows, each a list of cells. Anything else in it shows as it is."""
+    body = b.parse()
+    rows = [item['children'] for item in body[0]['children']] if len(body) == 1 and body[0]['type'] == 'list' else []
+    if not rows or not all(len(row) == 1 and row[0]['type'] == 'list' for row in rows):
+        return body
+    return [make_table([[cell['children'] for cell in row[0]['children']] for row in rows], b)]
+
+
+def make_csv(b):
+    cut = {'tab': '\t', 'space': ' '}.get(b.option('delim'), b.option('delim')[:1] or ',')
+    try:
+        def read(text):
+            return [row for row in csv.reader(text.strip('\n').split('\n'), delimiter=cut, skipinitialspace=True) if row]
+        head = read(b.option('header')) if b.option('header') else []
+        rows = head + read(b.body)
+    except (csv.Error, TypeError, ValueError):
+        rows = []
+    if not rows:
+        return [{'type': 'block_code', 'raw': '\n'.join(filter(None, [b.option('header'), b.option('file', 'url'), b.body])) + '\n'}]
+    return [make_table([[[token('words', text=cell)] for cell in row] for row in rows], b, len(head))]
+
+
+def make_table(rows, b, head=0):
+    n = re.match(r'\d{1,3}$', b.option('header-rows'))
+    head += int(n[0]) if n else 0
+    widest = max(map(len, rows))
+    return token('rows', [token('row', [token('cell', cell, is_head=i < head) for cell in row + [[]] * (widest - len(row))]) for i, row in enumerate(rows)])
+
+
+def make_note(b):
+    """A note, warning and the like, which look like Obsidian's callouts, and a box that folds."""
+    kind = next((c for c in b.classes if c in NOTES), 'note') if b.name == 'admonition' else 'plain' if b.name == 'dropdown' else b.name
+    title, inside = b.arg, b.parse()
+    if title and not inside and b.name != 'dropdown':
+        title, inside = '', b.parse(title)
+    if not title and len(inside) > 1:
+        # A heading, or a first line that is all bold, is the title.
+        bold = inside[0]['type'] == 'paragraph' and re.match(r'\*\*((?:[^*\n]|\*(?!\*))+)\*\*\s*$', inside[0]['text'])
+        if bold or inside[0]['type'] == 'heading':
+            title = bold[1] if bold else inside[0]['text']
+            inside.pop(0)
+    name = {'seealso': 'See also', 'dropdown': 'More'}.get(b.name, (kind if b.name == 'admonition' else b.name).capitalize())
+    folds = b.name == 'dropdown' or 'dropdown' in b.classes or 'open' in b.options
+    kind = 'tip' if kind == 'seealso' else CALLOUTS.get(kind, kind)
+    return token('callout', [token('headline', text=title or name, folds=folds)] + inside, kind=kind, folds=folds,
+                 is_open=b.is_on('open'), has_icon=b.option('icon').lower() not in NO, words=title or name)
+
+
+def make_tab(b):
+    tab = token('tab', b.parse(), title=b.arg or 'Tab', sync=b.option('sync'))
+    return make_set([{**tab, 'is_first': b.is_on('selected')}])
+
+
+def make_tabs(b):
+    """Tabs, after anything else that was written between them."""
+    inside = b.parse()
+    tabs = [tab for t in inside if t['type'] == 'tabs' for tab in t['children'] if tab['type'] == 'tab']
+    others = [t for t in inside if t['type'] != 'tabs']
+    return make_set(tabs, others) if tabs else token('box', others)
+
+
+def make_set(tabs, others=()):
+    first = next((i for i, tab in enumerate(tabs) if tab['is_first']), 0)
+    for i, tab in enumerate(tabs):
+        tab['attrs']['is_open'] = i == first
+    return token('tabs', [*others, {'type': 'tab_names', 'raw': [(t['attrs']['title'], t['attrs']['sync'] or t['attrs']['title'], t['attrs']['is_open']) for t in tabs]}, *tabs])
+
+
+def make_grid(b):
+    # One number for each width of screen, the widest last. A grid of twelve is for sizes that a pane has no room for.
+    n = int((re.findall(r'\d{1,3}', b.arg) or ['2'])[-1])
+    return token('box', b.parse(), look='grid', columns=2 if n > 4 else max(n, 1))
+
+
+def make_card(b):
+    head, foot, body = b.option('header'), b.option('footer'), b.body
+    # Or as Sphinx has it: the header before a line of ^^^, and the footer after a line of +++.
+    cut = None if head or foot else re.search(r'^\^{3,}[ \t]*$', body, re.M)
+    if cut and not re.search(r'^ {0,3}(?::{3}|`{3})', body[:cut.start()], re.M):
+        head, body = b.parse(body[:cut.start()]), body[cut.end():]
+    inside = b.parse(body)
+    at = next((i for i, t in enumerate(inside) if t['type'] == 'cut'), None)
+    if at is not None and not foot:
+        inside, foot = inside[:at], inside[at + 1:]
+    link = b.option('link', 'url')
+
+    def part(what, look):
+        return [token('box', [token('words', text=what)] if isinstance(what, str) else what, look=look)] if what else []
+    title = [token('card_title', text=b.arg, to=link)] if b.arg or link else []
+    return token('box', part(head, 'head') + title + inside + part(foot, 'foot'), look='card')
+
+
+def make_aside(b):
+    return token('box', ([token('headline', text=b.arg, folds=False)] if b.arg else []) + b.parse(), look='aside')
+
+
+def make_math(b):
+    return {'type': 'formula', 'raw': b.body.strip() or b.arg, 'attrs': {'box': 'div'}}
+
+
+def make_code(b):
+    code = {'type': 'block_code', 'raw': b.body.rstrip('\n') + '\n', 'attrs': {'info': b.arg or 'text'}}
+    caption = b.option('caption')
+    return token('figure', [token('caption', [token('paragraph', text=caption)]), code], kind='code', align='left', number='') if caption else code
+
+
+def make_other(b):
+    """A block that isn't known here: its name, and all that is in it."""
+    options = ' \u00b7 '.join(f'{k}: {v}' if v else k for k, v in b.options.items())
+    inside = [{'type': 'block_code', 'raw': b.body.rstrip('\n') + '\n'}] if b.is_code and b.body.strip() else b.parse()
+    return token('box', [{'type': 'called', 'raw': b.name, 'attrs': {'options': options}}] + ([token('paragraph', text=b.arg)] if b.arg else []) + inside, look='other')
+
+
+MAKE = {**dict.fromkeys(['figure', 'image'] + TABLES, make_figure), **dict.fromkeys(NOTES + ['admonition', 'dropdown'], make_note),
+        **dict.fromkeys(['aside', 'margin', 'sidebar', 'topic'], make_aside), **dict.fromkeys(CODE, make_code),
+        **dict.fromkeys(['tab-set', 'tabSet'], make_tabs), **dict.fromkeys(['tab-item', 'tabItem', 'tab'], make_tab),
+        **dict.fromkeys(['card', 'grid-item-card'], make_card), **dict.fromkeys(['div', 'grid-item'], lambda b: token('box', b.parse())),
+        'grid': make_grid, 'math': make_math}
+OURS = {'figure', 'callout', 'tabs', 'box'}  # the tokens that take a label
+
+
+# ---- Numbers and labels ----
+def number(md, state):
+    """Counts the figures and tables, and notes what each label is on: its id, what a reference to it says, its number and its title."""
+    env, page = state.env, md.renderer
+    counts, starts = env.setdefault('counts', {}), env.setdefault('starts', {})
+    page.labels, page.headings = env.setdefault('labels', {}), env.setdefault('headings', {})
+
+    def plain(text):
+        return html.unescape(striptags(page(md.inline(text, {'ref_links': {}}), state))).strip()
+
+    def walk(tokens, around=None):
+        waiting = []
+        for i, t in enumerate(tokens):
+            kind = t['type']
+            if kind == 'blank_line':
+                continue
+            if kind == 'target':
+                waiting.append(t['raw'])
+                continue
+            if 'at' in t:
+                starts[t.pop('at')] = dict(counts)
+            attrs = t.get('attrs') or {}
+            names = waiting + ([attrs.pop('label')] if kind != 'heading' and 'label' in attrs else [])
+            waiting, says, n, title = [], '', '', ''
+            if kind == 'heading':
+                says = title = plain(t['text'])
+                own = slug(html.escape(says))
+                page.headings.setdefault(own, says)
+            elif kind == 'figure':
+                says, n = count(attrs, around, names)
+                caption = next(c for c in t['children'] if c['type'] == 'caption')
+                title = plain(caption['children'][0].get('text', '')) if caption['children'] else ''
+                caption['attrs']['number'] = says if caption['children'] or names else ''
+                says = says or title
+                if names:
+                    # Each of several pictures has a letter.
+                    several = [p for c in t['children'] if c['type'] == 'paragraph' for p in PICTURE.findall(c['text'])]
+                    for j in range(len(several) if 1 < len(several) < 27 else 0):
+                        page.labels.setdefault(slug(f'{names[-1]}-{chr(97 + j)}'), (slug(names[0]), says + chr(97 + j), n + chr(97 + j), title))
+            elif 'formula' in (kind, *(c['type'] for c in t.get('children', ())[:1])):
+                says = 'the formula'
+            elif kind == 'callout' and names:
+                says = title = plain(attrs['words'])
+            names = [name for name in names if slug(name)]
+            if names:
+                id = slug(names[0])
+                for name in names:
+                    page.labels.setdefault(slug(name), (id, says or name, n, title or name))
+                if kind == 'heading':
+                    t['attrs']['label'] = id
+                elif kind in OURS:
+                    attrs['id'] = id
+                else:
+                    tokens[i] = token('box', [t], id=id)
+                if kind != 'heading' or own != id:
+                    page.ids.setdefault(id, 0)  # so that no heading takes it
+            walk(t.get('children', ()), n if kind == 'figure' else around)
+
+    letters = {}
+
+    def count(attrs, around, names):
+        kind, n = attrs['kind'], attrs['number']
+        if n is None and around:  # a figure in a figure
+            letters[around] = letters.get(around, -1) + 1
+            n = around + chr(97 + letters[around] % 26)
+        elif n is None:
+            counts[kind] = counts.get(kind, 0) + 1
+            n = str(counts[kind])
+        return (f'{kind.capitalize()} {n}' if n else ''), n
+
+    walk(state.tokens)
+    if env.get('only_count'):
+        state.tokens = []
+
+
+def survey(draw, text):
+    """What `draw` needs to know of a page to draw a part of it by itself."""
+    env = {'myst': True, 'only_count': True, 'labels': {}, 'headings': {}, 'counts': {}, 'starts': {}}
+    draw(text, env)
+    return env
+
+
+def at_part(draw, text, known, part, at):
+    """The same for the part of a page that begins at `at`: how many figures and tables come before it."""
+    counts = known['starts'].get(at)
+    if counts is None and re.search(r'\{(?:figure|' + '|'.join(TABLES) + ')', part):
+        counts = survey(draw, text[:at])['counts']
+    return {'myst': True, 'labels': known['labels'], 'headings': known['headings'], 'counts': dict(counts or {})}
+
+
+# ---- Within a line ----
+def parse_role(inline, m, state):
+    state.append_token({'type': 'role', 'raw': m['role_text'].strip(), 'attrs': {'name': m['role_name'], 'is_linked': state.in_link}})
+    return m.end()
+
+
+class MystPage(Page):
+    """Draws a page with MyST in it. `title` gives the title of the page at a path."""
+    labels, headings = {}, {}
+
+    def __init__(self, find, embed=None, title=None):
+        super().__init__(find, embed)
+        self.title = title
+
+    def named_here(self, to):
+        """What a label on this page is on, or a heading by its words. As in `number`, or None."""
+        name = slug(to.lstrip('#'))
+        words = self.headings.get(name)
+        return self.labels.get(name) or ((name, words, '', words) if words else None)
+
+    def link(self, text, url, title=None, is_wiki=False, is_embed=False):
+        if url.startswith('#') and len(url) > 1:
+            to = unquote(html.unescape(url))[1:]
+            here = self.named_here(to)
+            if here or not text:
+                return self.reference(text, to, here)
+        if not text:
+            found = self.title and not re.match(r'[a-z][a-z0-9+.-]+:', url, re.I) and self.find(url, is_wiki)
+            text = html.escape(found and self.title(found[0]) or url)
+        return super().link(text, url, title, is_wiki, is_embed)
+
+    def reference(self, text, to, here=None):
+        here = here or self.named_here(to)
+        if not here:
+            return f'<a class="dead" title="Nothing on this page has this label: {html.escape(to)}">{text or html.escape(to)}</a>'
+        id, says, n, title = here
+        for mark, value in (('%s', n or '?'), ('{number}', n or '?'), ('{name}', title)):
+            text = text.replace(mark, html.escape(value))
+        return f'<a href="#h-{html.escape(id)}">{text or html.escape(says)}</a>'
+
+    def go(self, text, to):
+        """A link to what a button or a card names: a label, or an address."""
+        if self.named_here(to) or to.startswith('#') or not re.search(r'[/.]|^https?:|^mailto:', to):
+            found = None if to.startswith('#') or self.named_here(to) else self.find(to, False)
+            return super().link(text or html.escape(to), to) if found else self.reference(text, to.lstrip('#'))
+        return self.link(text, to)
+
+    def heading(self, text, level, label='', **attrs):
+        if label and label == slug(text):
+            self.ids.setdefault(label, 0)
+            return f'<h{level} id="h-{html.escape(label)}">{text}</h{level}>\n'
+        return super().heading(text, level).replace('>', f'><span id="h-{html.escape(label)}"></span>', 1) if label else super().heading(text, level)
+
+    def role(self, raw, name, is_linked):
+        text = html.escape(raw)
+        if name == 'math':
+            return to_mathml(raw, False)
+        if name in ('abbr', 'abbreviation'):
+            m = re.match(r'(.+?)\(([^()]+)\)$', raw, re.S)
+            return f'<abbr title="{html.escape(m[2].strip())}">{html.escape(m[1].strip())}</abbr>' if m else f'<abbr>{text}</abbr>'
+        if name in SMALL:
+            return f'<{SMALL[name]}>{text}</{SMALL[name].split()[0]}>'
+        m = re.match(r'([^<>]*)<([^<>]+)>$', raw)  # words <what they lead to>
+        words, to = (html.escape(m[1].strip()), m[2].strip()) if m else ('', raw)
+        if name == 'term':
+            return f'<span class="term" title="In the glossary: {html.escape(to)}">{words or html.escape(to)}</span>'
+        if is_linked:
+            return words or html.escape(to)
+        if name == 'button':
+            return self.go(words, to).replace('<a ', '<a data-look="button" ', 1) if m else f'<span class="button">{text}</span>'
+        return self.link(words, to) if name in ('doc', 'download') else self.reference(words, to.lstrip('#'))
+
+    # ---- Blocks ----
+    def shot(self, raw, alt, width):
+        """What a figure names: a picture, another file, or something in a notebook, which isn't here."""
+        if raw[0] == '#':
+            here = self.named_here(raw)
+            what = self.reference('', raw[1:], here) if here else f'<code>{html.escape(raw)}</code>, from a notebook or another page'
+            return f'<p class="path">Shows {what}</p>\n'
+        found = self.find(raw, False)
+        if found and not found[0].lower().endswith(IMAGES):
+            return f'<p>{self.link(html.escape(alt or found[0].split("/")[-1]), raw)}</p>\n'
+        return f'<p>{self.image(html.escape(alt), raw, width=width)}</p>\n'
+
+    def figure(self, text, kind, align, number, id='', label=''):
+        return f'<figure{named(id)} class="fig"{f" data-align={align}" if align else ""}>\n{text}</figure>\n'
+
+    def caption(self, text, number=''):
+        shown = f'<b>{html.escape(number)}</b>' if number else ''
+        if text and shown:
+            text = re.sub(r'^<p[^>]*>', lambda m: f'{m[0]}{shown} ', text) if text.startswith('<p') else f'<p>{shown}</p>\n{text}'
+        return f'<figcaption>{text or f"<p>{shown}</p>"}</figcaption>\n' if text or shown else ''
+
+    def rows(self, text):
+        return f'<table>\n{text}</table>\n'
+
+    def row(self, text):
+        return f'<tr>\n{text}</tr>\n'
+
+    def cell(self, text, is_head):
+        tag = 'th' if is_head else 'td'
+        return f'<{tag}>{text}</{tag}>\n'
+
+    def words(self, text):
+        return text
+
+    def headline(self, text, folds):
+        tag = 'summary' if folds else 'p'
+        return f'<{tag} class="title">{text}</{tag}>\n'
+
+    def callout(self, text, kind, folds, is_open, has_icon, words='', id='', label=''):
+        tag = 'details' if folds else 'div'
+        return (f'<{tag}{named(id)} class="callout" data-kind="{html.escape(kind)}"{"" if has_icon else " data-icon=no"}'
+                f'{" open" if folds and is_open else ""}>\n{text}</{tag}>\n')
+
+    def tabs(self, text, id='', label=''):
+        return f'<div{named(id)} class="tabs">\n{text}</div>\n'
+
+    def tab_names(self, tabs):
+        return '<div class="names" role="tablist">' + ''.join(
+            f'<button type="button" role="tab" aria-selected="{str(is_open).lower()}" data-sync="{html.escape(sync)}">{html.escape(title)}</button>'
+            for title, sync, is_open in tabs) + '</div>\n'
+
+    def tab(self, text, title, sync, is_open):
+        # reader.js shows one at a time, and a search in the page opens the one it finds something in.
+        return f'<div class="tab" role="tabpanel" aria-label="{html.escape(title)}"{"" if is_open else " hidden=until-found"}>\n{text}</div>\n'
+
+    def box(self, text, look='', columns=0, id='', label=''):
+        return f'<div{named(id)} class="box{" " + look if look else ""}"{f" data-columns={columns}" if columns else ""}>\n{text}</div>\n'
+
+    def card_title(self, text, to):
+        if to:
+            text = f'{text} {self.go("", to)}' if '<a' in text else self.go(text, to)
+        return f'<p class="title">{text}</p>\n'
+
+    def called(self, raw, options):
+        return f'<p class="path">{html.escape(raw)}{f" <span>{html.escape(options)}</span>" if options else ""}</p>\n'
+
+    def target(self, raw):
+        return ''
+
+    def cut(self):
+        return ''
+
+
+def named(id):
+    return f' id="h-{html.escape(id)}"' if id else ''
+
+
+def myst(md):
+    rules = [('fenced_directive', DIRECTIVE, parse_directive, 'fenced_code'), ('target', TARGET, parse_target, 'list'),
+             ('comment', COMMENT, parse_comment, 'list'), ('cut', CUT, parse_cut, 'list')]
+    for name, pattern, parse, before in rules:
+        md.block.register(name, pattern, parse, before=before)
+        for some in (md.block.block_quote_rules, md.block.list_rules):
+            md.block.insert_rule(some, name, before=before)
+    # A quote ends at a line of ``` too, and asks for the usual rule by its name.
+    md.block.register('fenced_code', md.block.specification['fenced_code'] + '|' + re.sub(r'\?P<\w+>', '?:', DIRECTIVE), parse_fence)
+    md.inline.register('role', ROLE, parse_role, before='codespan')
+    md.before_render_hooks.append(number)
