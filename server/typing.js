@@ -459,6 +459,21 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
   const TOP = [0, 0]
   /** The look of a callout's lines while they are written. */
   const inBox = (from, to, depth, kind) => l => styled(['callout', depth && 'in', l.number === line(from).number && 'first', l.number === line(to).number && 'last', /^[\s>]*$/.test(l.text) && 'gap'].filter(Boolean).join(' '), depth ? `--d: ${depth}` : '', kind)
+  /** Lines that reading leaves out take no space here either, until the cursor is in them. */
+  function vanish(from, to) {
+    const first = line(from), last = line(to)
+    for (let n = first.number; n <= last.number; n++) quiet.add(n)
+    // Between two empty lines, one of them goes with it, or there would be a space for each.
+    let above = first.number - 1, end = last.to
+    while (quiet.has(above)) above--
+    if ((!above || !doc.line(above).length) && last.number < doc.lines && !doc.line(last.number + 1).length) {
+      quiet.add(last.number + 1)
+      end = doc.line(last.number + 1).to
+    }
+    const nothing = new Shown('nothing', () => el('div', { className: 'piece' }), 0), item = add({ from: first.from, to: end, piece: true, isBlock: true })
+    item.off.push(Decoration.replace({ block: true, widget: nothing }).range(first.from, end))
+    eachLine(from, to, l => item.on.push(faint.range(l.from, l.to)))
+  }
   function block(node, depth, margins) {
     const { name } = node
     drawExtra(node.from + 1, depth)
@@ -565,18 +580,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     }
     if (name === 'Quiet') {
       const l = line(from)
-      if (l.text.slice(0, from - l.from).trim() || (depth && !isFirst)) return always.push(faint.range(from, to))
-      quiet.add(l.number)
-      // Between two empty lines, one of them goes with it, or there would be a space for each.
-      let above = l.number - 1, end = l.to
-      while (quiet.has(above)) above--
-      if ((!above || !doc.line(above).length) && l.number < doc.lines && !doc.line(l.number + 1).length) {
-        quiet.add(l.number + 1)
-        end = doc.line(l.number + 1).to
-      }
-      const nothing = new Shown('nothing', () => el('div', { className: 'piece' }), 0)
-      add({ from: l.from, to: end, piece: true, isBlock: true, off: [Decoration.replace({ block: true, widget: nothing }).range(l.from, end)], on: [faint.range(l.from, l.to)] })
-      return
+      return l.text.slice(0, from - l.from).trim() || (depth && !isFirst) ? always.push(faint.range(from, to)) : vanish(from, to)
     }
     if (isDirective(node)) {
       const got = isFirst || !depth ? ask(inner(from, to), from) : undefined
@@ -606,16 +610,19 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     // HTML, up to where everything it opens is closed.
     let end = to, open = 0
     for (let n = node; n; n = n.nextSibling) {
-      if (/^(HTMLBlock|CommentBlock)$/.test(n.name)) for (const m of text.slice(n.from, n.to).matchAll(/<(\/?)(details|div|table|center|blockquote|p|ul|ol|li|dl|figure|tbody|thead|tr|td|th|h[1-6])\b[^>]*?(\/?)>/gi)) open += m[1] ? -1 : m[3] ? 0 : 1
+      if (/^(HTMLBlock|CommentBlock)$/.test(n.name)) for (const m of text.slice(n.from, n.to).replace(/<!--[^]*?(?:-->|$)/g, '').matchAll(/<(\/?)(details|div|table|center|blockquote|p|ul|ol|li|dl|figure|tbody|thead|tr|td|th|h[1-6])\b[^>]*?(\/?)>/gi)) open += m[1] ? -1 : m[3] ? 0 : 1
       if (open <= 0) { end = n.to; break }
     }
+    done = Math.max(done, end)
     const got = ask(inner(from, end), from)
     if (got && !got.html.trim()) {  // nothing of it shows on the page
-      place(from, to, gaps.p)
-      return eachLine(from, to, l => { if (l.length) always.push(faint.range(l.from, l.to)) })
+      const written = text.slice(from, end)
+      // A comment that isn't closed yet takes in the rest of the text, and that must stay in sight.
+      if (isFirst && written.lastIndexOf('<!--') <= written.lastIndexOf('-->')) return vanish(from, end)
+      place(from, end, gaps.p)
+      return eachLine(from, end, l => always.push(faint.range(l.from, l.to)))
     }
     whole(from, end, depth, /^\s*<(\w+)/.exec(got?.html)?.[1], got)
-    done = Math.max(done, end)
   }
   function listItem(item, depth, number, up) {
     const l = line(item.from), mark = item.firstChild
