@@ -67,7 +67,7 @@ def drawn(vault, rel, asked):
     return {'pieces': pieces, 'properties': properties_box(vault, rel, props) if isinstance(props, str) else ''}
 
 
-def page(vault, rel, nonce):
+def page(vault, rel, nonce, ask=''):
     title, props, body = vault.render(rel)
     stamp = vault.stamp(rel, is_drawn=True)
     shown = properties_box(vault, rel, props)
@@ -79,7 +79,7 @@ def page(vault, rel, nonce):
     actions = ''.join(f'<button id={name} class=icon title="{label}" aria-label="{label}"></button>' for name, label in (
         ('comment', 'Comment on this page'), ('open', f'Open in {"Obsidian" if vault.app(rel) else "its app"}')))
     return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}</div>{head}{shown}{body}', nonce, stamp,
-                 f'<div id=actions><div>{actions}{edit}</div><div class=note role=status></div></div>')
+                 f'<div id=actions><div>{actions}{edit}</div><div class=note role=status></div></div>{ask}', bool(ask))
 
 
 def home(vault, nonce):
@@ -95,11 +95,11 @@ def home(vault, nonce):
     return frame(vault, os.path.basename(vault.root), '', f'<h1>{name}</h1><p><button class=find>Find a page</button></p>{start}{body}', nonce)
 
 
-def frame(vault, title, rel, main, nonce, stamp='', actions=''):
+def frame(vault, title, rel, main, nonce, stamp='', actions='', has_ask=False):
     """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing;
     live.js, keeping up with the file."""
     return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}" data-stamp="{stamp}"', main,
-                    actions + ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live')))
+                    actions + ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live') + ('favor',) * has_ask))
 
 
 def document(title, attrs, main, end=''):
