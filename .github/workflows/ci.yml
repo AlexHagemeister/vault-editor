@@ -44,3 +44,13 @@ jobs:
         run: |
           claude plugin validate .
           claude plugin test .
+
+      - name: Install it from the marketplace and open a vault
+        run: |
+          claude plugin marketplace add "$PWD"
+          claude plugin install vault-editor@vault-editor
+          installed=$(find ~/.claude/plugins/cache -path '*/server/reader.py' | head -1)
+          python3 "$installed" open sample/garden | tee opened.json
+          url=$(python3 -c 'import json; print(json.load(open("opened.json"))["url"])')
+          curl -sf "${url}garden/tomatoes.md" | grep -q '<h1>Tomatoes</h1>'
+          curl -sf "${url}garden/Seed%20notes.md" | grep -q '<math display="block">'
