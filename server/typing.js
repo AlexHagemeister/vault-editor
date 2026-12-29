@@ -483,7 +483,10 @@ function readPage(state, { gaps, drawn, above, kinds }) {
     }
     if (name === 'HorizontalRule') return whole(from, to, depth, 'hr', { key: 'hr', make: () => el('hr') }, { look: 'text', isMade: true })
     if (name === 'Table') {
-      const item = whole(from, to, depth, 'table', isFirst || !depth ? ask(inner(from, to), from) : undefined)
+      // Its lines stay whole and scroll sideways, for which they are made as long as the longest.
+      let most = 0
+      eachLine(from, to, l => { most = Math.max(most, l.length) })
+      const item = whole(from, to, depth, 'table', isFirst || !depth ? ask(inner(from, to), from) : undefined, { look: l => styled('src sheet', `--rest: ${most - l.length}`) })
       node.cursor().iterate(n => { if (n.name === 'TableDelimiter') item.on.push(faint.range(n.from, n.to)) })
       return
     }
@@ -702,7 +705,42 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       if (!plain) view.dispatch({ effects: redraw.of(null) })
     }, 120)
   }
-  const rich = [looks, EditorView.updateListener.of(u => { if (u.docChanged && isWanting(u.state)) askSoon(u.view) })]
+  /** The line of a table the cursor is in, when it shows as written. */
+  const sheetAt = view => {
+    const { node } = view.domAtPos(view.state.selection.main.head)
+    return (node.nodeType === 1 ? node : node.parentElement).closest('.sheet')
+  }
+  /** To the end or the start of a table's line, where the usual keys stop at what is on screen. */
+  const toEdge = isEnd => {
+    const go = isPicking => view => {
+      if (!sheetAt(view)) return false
+      const { main } = view.state.selection, line = view.state.doc.lineAt(main.head), head = isEnd ? line.to : line.from
+      view.dispatch({ selection: { anchor: isPicking ? main.anchor : head, head }, scrollIntoView: true, userEvent: 'select' })
+      return true
+    }
+    const some = { run: go(false), shift: go(true) }
+    return [{ key: isEnd ? 'End' : 'Home', ...some }, { mac: isEnd ? 'Cmd-ArrowRight' : 'Cmd-ArrowLeft', ...some }]
+  }
+  // The lines of a table scroll sideways together, and with the cursor. An element around them all would do that by itself,
+  // but then CodeMirror mixes up letters made of several keys, and dictation.
+  let aside = 0, hasMoved = false
+  const setAside = view => { for (const l of view.contentDOM.getElementsByClassName('sheet')) l.scrollLeft = aside }
+  const across = EditorView.updateListener.of(u => {
+    hasMoved ||= u.selectionSet || u.docChanged
+    u.view.requestMeasure({
+      key: 'across',
+      read(view) {
+        const line = sheetAt(view), at = line && hasMoved && view.coordsAtPos(view.state.selection.main.head)
+        hasMoved = false
+        if (!line) aside = 0
+        if (!at) return
+        const { left, right } = line.getBoundingClientRect()
+        aside = Math.max(0, line.scrollLeft + Math.min(0, at.left - left - 24) + Math.max(0, at.left - right + 24))
+      },
+      write: (_, view) => setAside(view),
+    })
+  })
+  const rich = [looks, across, EditorView.updateListener.of(u => { if (u.docChanged && isWanting(u.state)) askSoon(u.view) })]
   /** Up and Down go into a drawn piece, by its last line or its first, where the usual ones step over it. */
   const into = isDown => view => {
     const { main } = view.state.selection, { items } = view.state.field(looks, false) ?? {}
@@ -729,7 +767,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'on', 'aria-label': 'The page\u2019s text' }),
       CM.keymap.of([
         { key: 'Enter', run: onEnter, shift: onEnter }, { key: 'Backspace', run: onBackspace }, { key: 'Tab', run: onTab }, { key: 'Shift-Tab', run: onShiftTab },
-        { key: 'ArrowDown', run: into(true) }, { key: 'ArrowUp', run: into(false) },
+        { key: 'ArrowDown', run: into(true) }, { key: 'ArrowUp', run: into(false) }, ...toEdge(true), ...toEdge(false),
         { key: 'Mod-b', run: around('**') }, { key: 'Mod-i', run: around('*') },
         ...CM.searchKeymap.filter(k => /^(Mod-f|Mod-g|F3|Escape)$/.test(k.key)), ...CM.historyKeymap, ...CM.defaultKeymap.filter(k => k.key !== 'Mod-Alt-\\'),  // which would change the indent of what is selected
       ]),
@@ -815,6 +853,12 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     d.open = boxes.get(d.querySelector('summary')?.textContent) ?? d.open
   })
   view.dom.addEventListener('toggle', e => { boxes.set(e.target.querySelector('summary')?.textContent, e.target.open); view.requestMeasure() }, true)
+  view.dom.addEventListener('scroll', ({ target: l }) => {
+    // A line that is already as far as it goes says nothing about the others.
+    if (!l.matches('.sheet') || Math.abs(l.scrollLeft - Math.min(aside, l.scrollWidth - l.clientWidth)) < 1) return
+    aside = l.scrollLeft
+    setAside(view)
+  }, true)
   view.dom.addEventListener('load', () => view.requestMeasure(), true)
   new MutationObserver(restore).observe(view.contentDOM, { childList: true, subtree: true })
   restore()

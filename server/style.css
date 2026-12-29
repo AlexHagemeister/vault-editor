@@ -173,6 +173,8 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 #editor .cm-line.callout.first { padding-block: calc(.1rem + .6em) .6em; border-top-right-radius: 6px; border-top-left-radius: 6px; color: color-mix(in srgb, var(--kind) 60%, var(--text)); font-weight: 600; }
 #editor .cm-line.callout.last { padding-bottom: calc(.1rem + .6em); border-bottom-right-radius: 6px; border-bottom-left-radius: 6px; }
 #editor .src { font: .86em/1.5 ui-monospace, Menlo, Consolas, monospace; background: var(--code); padding: 0 .6rem; }
+#editor .cm-line.sheet { white-space: pre; overflow: auto hidden; scrollbar-width: none; }
+#editor .cm-line.sheet::after { content: ''; display: inline-block; width: calc(var(--rest) * 1ch); }
 #editor .tick { cursor: pointer; }
 #editor .piece { white-space: normal; cursor: text; }
 #editor div.piece { display: flow-root; }

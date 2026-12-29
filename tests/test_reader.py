@@ -3,7 +3,8 @@ import http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, temp
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import comments, pages, reader, vault
+import comments, pages, reader, render, vault
+from mistune.plugins import footnotes
 
 with socket.socket() as s:
     s.bind(('127.0.0.1', 0))
@@ -240,6 +241,25 @@ class Pages(unittest.TestCase):
         self.addCleanup(setattr, vault, 'piece', real)
         vault.piece = lambda draw, text, *more: 1 / 0 if text == 'bad' else real(draw, text, *more)
         self.assertEqual(self.draw('bad', 'good'), [None, '<p>good</p>\n'])
+
+    def test_the_editor_reads_the_same_syntax(self):
+        """typing.js has its own copy of the patterns for Obsidian's syntax. A change to one of the two belongs in the other."""
+        typing = (HERE / 'server/typing.js').read_text()
+
+        def bare(pattern):
+            """A pattern without what the two languages write differently: groups that only keep a part, and \\w."""
+            pattern = pattern.replace(r'[\p{L}\p{N}_]', r'\w').replace(r'\p{L}\p{N}_', r'\w').replace(r'\/', '/').replace('[^]', '.')
+            return re.sub(r'\\.|\((?:\?P<\w+>|(?!\?))|\)', lambda m: m[0] if m[0][0] == '\\' else '', pattern)
+        for name, ours in {'WIKI': render.WIKI, 'FORMULA': render.FORMULA, 'NOT_LATEX': f'^(?:{render.NOT_LATEX.pattern})', 'HIDDEN': render.HIDDEN,
+                           'NOTE_REF': footnotes.INLINE_FOOTNOTE}.items():
+            theirs, = re.findall(rf'^const {name} = /(.*)/[a-z]*$', typing, re.M)
+            self.assertEqual(bare(theirs), bare(ours), name)
+        # Those within the code: where an inline note ends, and formulas and comments on lines of their own.
+        written = [bare(p) for p in re.findall(r'(?<=[(\s])/((?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+)/[a-z]*(?=[,.)\]])', typing)]
+        self.assertIn(bare(render.IN_NOTE.pattern), written)
+        for ours in (render.FORMULA_BLOCK, render.HIDDEN_BLOCK):
+            # Here the editor allows more space before it, since it looks for them in lists too.
+            self.assertIn(bare(ours).replace('^ {0,3}', '^[ \\t]*').replace(r'(?:\n|$', '$'), written)
 
     def test_html_that_is_fine_stays(self):
         # Pythons differ on what this is, a comment or an error. The rest of the page still shows.
