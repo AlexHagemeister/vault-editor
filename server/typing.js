@@ -969,7 +969,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     const { state } = view
     if (!state.selection.main.empty && !state.readOnly) view.dispatch(state.replaceSelection(''), { userEvent: 'input.type' })
   }, true)
-  const isPiece = e => e.target.closest('.piece')
+  const isPiece = e => e.target.closest('.piece'), isWithin = (at, item) => item.from <= at && at <= item.to
   view.dom.addEventListener('mousedown', e => {
     if (e.button || plain || !view.contentDOM.contains(e.target)) return
     if (e.target.matches('.tick') || (isCmd(e) && e.target.closest('a'))) return e.preventDefault(), e.stopPropagation()
@@ -1041,9 +1041,10 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     focus: () => view.contentDOM.focus({ preventScroll: true }),
     /** Scrolls so that the text at `at` is `y` pixels down the window. When it is in a drawn piece, `inPiece` says where in that. */
     pin(at, y, inPiece = () => null) {
-      const drawn = view.state.field(looks, false)?.items.find(i => i.piece && i.isBlock && i.from <= at && at <= i.to)
+      const drawn = view.state.field(looks, false)?.items.find(i => i.piece && isWithin(at, i))
       for (let n = 0; n < 6; n++) {
-        const piece = drawn && [...view.contentDOM.querySelectorAll('div.piece')].find(e => view.posAtDOM(e) === drawn.from), box = view.coordsAtPos(at, 1)
+        const piece = drawn && [...view.contentDOM.querySelectorAll('.piece')].find(e => isWithin(view.posAtDOM(e), drawn))
+        const box = view.coordsAtPos(at, 1)
         const off = ((piece && inPiece(piece)) ?? box?.top ?? view.documentTop + view.lineBlockAt(at).top) - y
         if (Math.abs(off) < 1) break
         scrollBy(0, off)

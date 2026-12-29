@@ -49,11 +49,15 @@ function lettersOf(text) {
   for (const m of text.matchAll(/[\p{L}\p{N}]/gu)) for (let i = 0; i < m[0].length; i++) at.push(m.index + i)
   return { at, text: at.map(i => text[i]).join('') }
 }
+/** What the page doesn't show as it is written: comments, properties, the marks of lists, addresses, and MyST's names, options and labels. */
+const UNSEEN = /<!--[^]*?(?:-->|$(?![^]))|(?<![^])---\n[^]*?\n---$|^[ \t>]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\])?|\]\([^()\n]*\)|\{[\w-]+\}|^[ \t]*(?::[\w-]+:.*|\([^\s()]+\)=[ \t]*|%(?!%).*)$/gm
+/** A page's text with spaces there, so that words are found across them. Everything else stays where it is. */
+const seenOf = text => text.replace(UNSEEN, s => s.replace(/\S/g, ' '))
 /** Where the words around `at` in `shown` are in `source`: of several places, the one nearest `part` of the way through. Null when they aren't there. */
 function spot(shown, at, source, part) {
   const a = lettersOf(shown), b = lettersOf(source), after = a.at.findIndex(i => i >= at), k = after < 0 ? a.at.length : after
   // The words that follow say it best. An address in between hides them, so then the ones before.
-  const sizes = [64, 32, 16, 8], tries = [...sizes.map(n => [k, n]), ...sizes.flatMap(n => [[k - (n >> 1), n], [k - n, n]]), [k, 4], [k - 4, 4]]
+  const sizes = [200, 64, 32, 16, 8], tries = [...sizes.map(n => [k, n]), ...sizes.flatMap(n => [[k - (n >> 1), n], [k - n, n]]), [k, 4], [k - 4, 4]]
   for (const [start, size] of tries) {
     if (start < 0 || start + size > a.at.length) continue
     const words = a.text.slice(start, start + size), guess = part * b.at.length
@@ -72,6 +76,7 @@ function letterAt(map, at) {
   if (i < 0) return null
   const [start, node] = map.nodes[i], r = new Range()
   r.setStart(node, at - start)
+  r.setEnd(node, Math.min(node.length, at - start + 1))  // with nothing in it, it would be on the line before a wrap
   return { node, get y() { return r.getBoundingClientRect().top } }
 }
 const TOP = 48  // the bar covers what is above
@@ -258,7 +263,7 @@ async function startEditing() {
   const inPiece = piece => {
     if (!own) return null
     const map = textMap(piece)
-    return letterAt(map, spot(own.text, inBlock, map.text, inBlock / own.text.length))?.y
+    return letterAt(map, map.text === own.text ? inBlock : spot(own.text, inBlock, map.text, inBlock / own.text.length))?.y
   }
   closeHint()
   document.body.classList.add('editing')
@@ -294,7 +299,7 @@ async function startEditing() {
   }
   // Start at the words that were on screen, and keep them where they were, so that what is typed goes where the person is looking.
   const top = text.match(/^---\n[^]*?\n---[ \t]*\n+/)?.[0].length ?? 0
-  const at = words && spot(words.text, words.at, text, words.part)
+  const at = words && spot(words.text, words.at, seenOf(text), words.part)
   area.cursor = at ?? (y < 50 ? top : text.indexOf('\n', y / Math.max(1, document.body.scrollHeight) * text.length) + 1)
   if (at !== null && y > 0) area.pin(at, words.y, inPiece)
   area.focus()
