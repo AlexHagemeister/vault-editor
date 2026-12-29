@@ -229,8 +229,8 @@ def make_csv(b):
 def make_table(rows, b, head=0):
     n = re.match(r'\d{1,3}$', b.option('header-rows'))
     head += int(n[0]) if n else 0
-    widest = max(map(len, rows))
-    return token('rows', [token('row', [token('cell', cell, is_head=i < head) for cell in row + [[]] * (widest - len(row))]) for i, row in enumerate(rows)])
+    # A short row stays short: filled up to the widest, a small page could make a huge table.
+    return token('rows', [token('row', [token('cell', cell, is_head=i < head) for cell in row]) for i, row in enumerate(rows)])
 
 
 def make_note(b):

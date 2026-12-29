@@ -401,6 +401,9 @@ Second.
                      '> ' * 300 + ':::{note}\nx', ':::{list-table}\n' + '* - a\n' * 3000 + ':::', ':::{note}\n---\n' + 'a: b\n' * 9000):
             self.body(text)
         self.assertLess(time.monotonic() - start, 15)
+        # One wide row doesn't widen the others.
+        for text in (':::{csv-table}\n' + 'a,' * 1000 + '\n' + 'a\n' * 1000 + ':::', ':::{list-table}\n* - a\n' + '  - a\n' * 400 + '* - a\n' * 400 + ':::'):
+            self.assertLess(self.body(text).count('<td>'), 2100)
         deep = ''.join(f'{":" * n}{{note}}\n' for n in range(60, 2, -1)) + 'last word'
         self.assertIn('last word', self.body(deep))
         for text in (':::{note}\nnever closed', ':::{note}\n---\nnot options\n---\nx\n:::', ':::{tab-set}\nloose words\n:::', ':::{div} loose words\n:::', ':::{list-table}\n- loose words\n:::',
