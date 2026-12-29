@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mistune  # noqa: E402
 from formula import to_mathml  # noqa: E402
 from mistune.plugins import table  # noqa: E402
-from mistune.util import striptags  # noqa: E402
+from mistune.util import striptags, unikey  # noqa: E402
 
 IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg')
 # HTML a page may use. Any other tag is dropped, or shown as text when HTML has no such tag.
@@ -319,7 +319,8 @@ def excerpt(body, at=''):
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
 
 
-def to_html(text, find, embed=None):
+def drawer(find, embed=None):
+    """What turns markdown into HTML: a function of the text, and of the `env` mistune keeps notes and named links in."""
     page = Page(find, embed)
     md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian])
     page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
@@ -327,4 +328,17 @@ def to_html(text, find, embed=None):
     page.register('footnote_ref', _ref)
     page.register('footnote_item', _item)
     page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')
-    return md(text)
+
+    def draw(text, env=None):
+        state = md.block.state_cls()
+        state.env.update(env or {})
+        return md.parse(text, state)[0]
+    return draw
+
+
+def piece(draw, text, links='', notes=(), before=0):
+    """Part of a page as the whole page would show it, for the editor. `links` are the page's named links, [name]: address.
+    `notes` are the names of its footnotes in the order they are numbered, and `before` how many of them come before this part."""
+    names = [f'\0{i}' if n is None else unikey(n) for i, n in enumerate(notes)]
+    env = {'ref_footnotes': dict.fromkeys(names, ''), 'footnotes': names[:before]}
+    return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', draw(f'{text}\n\n{links}', env).split('<section id="footnotes"')[0])

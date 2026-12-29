@@ -51,14 +51,24 @@ def table_of(props, find=lambda target: None):
         f'<tr><th>{html.escape(name)}</th><td>{"<br>".join(map(clean, values))}</td></tr>' for name, values in rows) + '</table>'
 
 
-def page(vault, rel, nonce):
-    title, props, body = vault.render(rel)
-    stamp = vault.stamp(rel, is_drawn=True)
-
+def properties_box(vault, rel, props):
     def find(target):
         to = vault.resolve(target, rel, True)
         return vault.url(to) + anchor(target) if to else None
-    shown = f'<details><summary>Properties</summary>{table_of(props, find)}</details>' if props else ''
+    return f'<details><summary>Properties</summary>{table_of(props, find)}</details>' if props else ''
+
+
+def drawn(vault, rel, asked):
+    """What the editor asks for: parts of the page as HTML, and its properties box. See Folder.pieces."""
+    pieces = vault.pieces(rel, asked)
+    props = asked.get('properties')
+    return {'pieces': pieces, 'properties': properties_box(vault, rel, props) if isinstance(props, str) else ''}
+
+
+def page(vault, rel, nonce):
+    title, props, body = vault.render(rel)
+    stamp = vault.stamp(rel, is_drawn=True)
+    shown = properties_box(vault, rel, props)
     # Many files open with their own title.
     first = re.match(r'\s*<h1\b[^>]*>', body)
     head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'

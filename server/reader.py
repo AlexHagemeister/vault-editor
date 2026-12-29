@@ -31,6 +31,9 @@ IDLE = 600
 CHARGE = os.path.join(HOME, f'reader-{PORT}')
 NOT_A_PROJECT = 3  # how `open` ends for a folder that will never open, so the hook stops asking
 SELF = os.path.abspath(__file__)
+# The reader's own files that a page may load. codemirror.js and typing.js are only asked for when someone edits.
+OWN = {'_' + n: n for n in ('style.css', 'reader.js', 'comments.js', 'editor.js', 'live.js', 'typing.js')}
+OWN['_codemirror.js'] = 'codemirror/codemirror.js'
 
 
 # ---- The folders that were opened: a small file, so that no web request can add one ----
@@ -114,8 +117,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = U.unquote(asked.path).lstrip('/')
         nonce = secrets.token_hex(12)
         try:
-            if path in ('_style.css', '_reader.js', '_comments.js', '_editor.js', '_live.js'):
-                return self.answer(read(os.path.join(HERE, path[1:])), 'text/css' if path.endswith('css') else 'text/javascript')
+            if path in OWN:
+                return self.answer(read(os.path.join(HERE, OWN[path])), 'text/css' if path.endswith('css') else 'text/javascript')
             if path == '':
                 rows = ''.join(f'<li><a class=pg href="/{U.quote(n)}/">{html.escape(os.path.basename(f["root"]))}</a><span class=path>{html.escape(f["root"])}</span></li>'
                                for n, f in sorted(listed().items(), key=lambda x: -x[1]['at']))
@@ -170,6 +173,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Save a page at /<folder>/_save/<path>, with {"text", "was"}, open one in its app at /<folder>/_open/<path>,
+        draw parts of one for the editor at /<folder>/_draw/<path> (Folder.pieces says how; it changes nothing),
         or change the comments at /<folder>/_comments (Comments.change says how)."""
         if not self.is_ours() or self.headers.get('Origin') != f'http://{self.headers.get("Host")}' \
                 or self.headers.get('Content-Type') != 'application/json':
@@ -183,7 +187,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             here = folder(name)
             if here and rest == '_comments':
                 return self.json(here.comments.change(json.loads(sent)))
-            rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/')) else None
+            rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/', '_draw/')) else None
             if not rel:
                 raise Refused(404, 'This file is no longer there.')
             if rest.startswith('_open/'):
@@ -192,6 +196,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 here.opens(rel)
                 return self.json({})
             asked = json.loads(sent)
+            if rest.startswith('_draw/'):
+                return self.json(pages.drawn(here, rel, asked))
             if not isinstance(asked, dict) or not isinstance(asked.get('text'), str) or not isinstance(asked.get('was'), str):
                 raise Refused(400, 'That wasn\u2019t a page to save.')
             self.json({'version': here.save(rel, asked['text'], asked['was'])})
