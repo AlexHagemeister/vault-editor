@@ -5,9 +5,9 @@ Usage: reader.py open <folder>   Add the folder, start the reader if it is down,
                                  and print the folder's address. ../hooks does this.
        reader.py serve           Run the reader here, to see its errors.
 
-It reads and never writes your files. It listens on this computer only and answers
-only requests addressed to localhost, so a web page can't reach it under another
-name. It serves markdown, pictures and PDFs in the folders that were opened, and
+It writes a file only when you save it in the editor (Folder.save). It listens on
+this computer only and answers only requests addressed to localhost, so a web page
+can't reach it under another name, and it saves only for its own pages. It serves markdown, pictures and PDFs in the folders that were opened, and
 nothing in hidden folders except .claude. Pages can't run scripts: the content
 policy allows only the reader's own.
 
@@ -30,6 +30,7 @@ PAGES = ('.md', '.markdown')
 SHOWN = PAGES + IMAGES + ('.pdf',)
 SKIP = {'node_modules', 'venv', 'site-packages', '__pycache__', 'worktrees'}
 BIG = 4_000_000
+CONFIG = '.vault-editor.json'
 SELF = os.path.abspath(__file__)
 LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\(<?([^)>#:\n]+)')
 
@@ -71,9 +72,34 @@ def plain(text):
     return re.sub(r'\s+', ' ', re.sub(r'[\[\]*`^>#]', '', text)).strip()
 
 
+def open_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def write(path, data, mode):
+    with open(path, mode) as f:
+        f.write(data)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def read(path):
     with open(path, encoding='utf8', errors='replace') as f:
         return f.read()
+
+
+class Refused(Exception):
+    """A save or an edit that can't go ahead. `status` is the answer's, and the message is shown."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def version(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 class Doc:
@@ -92,7 +118,7 @@ class Folder:
     def __init__(self, name, root):
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
-        self.lock = threading.Lock()
+        self.lock, self.saving = threading.Lock(), threading.Lock()
 
     def full(self, rel):
         return os.path.join(self.root, rel)
@@ -154,6 +180,71 @@ class Folder:
         self.scan(30)
         same = [p for p in self.names.get(stem(t), []) if ('/' + bare(p).lower()).endswith(tail)]
         return min(same, key=lambda p: (not is_page(p), p.count('/'), p)) if same else None
+
+    def locked(self, rel):
+        """Why a page can't be edited here, or ''."""
+        if not is_page(rel):
+            return 'Only markdown pages can be edited here.'
+        try:
+            with open(self.full(CONFIG), encoding='utf8') as f:
+                paths = json.load(f).get('readOnly', [])
+            if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+                raise ValueError
+        except FileNotFoundError:
+            paths = []
+        except (OSError, ValueError, AttributeError):
+            return f'{CONFIG} can\u2019t be read, so nothing in this folder can be edited.'
+        for p in paths:
+            p = os.path.normpath(p.strip()).strip('/').lower()
+            if p == '.' or rel.lower() == p or rel.lower().startswith(p + '/'):
+                return f'This folder\u2019s {CONFIG} makes this page read-only.'
+        return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
+
+    def source(self, rel):
+        """A page's text for the editor, and the version it is."""
+        why = self.locked(rel)
+        if why:
+            raise Refused(403, why)
+        data = open_bytes(self.full(rel))
+        try:
+            text = data.decode('utf8')
+        except UnicodeDecodeError:
+            raise Refused(415, 'This file isn\u2019t plain UTF-8 text, so editing it here could damage it.')
+        bare_lf = text.count('\n') - text.count('\r\n')
+        if '\0' in text or text.count('\r') != text.count('\r\n') or ('\r\n' in text and bare_lf):
+            raise Refused(415, 'This file mixes kinds of line endings, so editing it here would change more than you typed.')
+        return {'text': text.replace('\r\n', '\n'), 'version': version(data)}
+
+    def save(self, rel, text, was):
+        """Write a page, if it is still the version that was opened. Gives the new version.
+
+        The file is written in place, which keeps its creation date and tags. The
+        text it replaces is stored first, so a failed or mistaken save can be undone.
+        """
+        with self.saving:
+            now = self.source(rel)
+            if now['version'] != was:
+                raise Refused(409, 'This file changed after you opened it.')
+            full = self.full(rel)
+            old = open_bytes(full)
+            data = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n' if b'\r\n' in old else '\n').encode('utf8')
+            if data == old:
+                return was
+            kept = os.path.join(HOME, 'before', self.name, rel)
+            os.makedirs(os.path.dirname(kept), mode=0o700, exist_ok=True)
+            write(kept, old, 'wb')
+            if version(open_bytes(full)) != was:
+                raise Refused(409, 'This file changed after you opened it.')
+            try:
+                write(full, data, 'r+b')
+            except OSError as err:
+                try:
+                    write(full, old, 'r+b')
+                except OSError:
+                    raise Refused(500, f'Saving failed ({err.strerror}). The text from before is in {kept}.')
+                raise Refused(500, f'Saving failed ({err.strerror}). The file is as it was.')
+            self.scanned = 0.0
+            return version(data)
 
     def url(self, rel):
         return f'/{U.quote(self.name)}/{U.quote(rel)}'
@@ -226,7 +317,8 @@ class Folder:
         # Many files open with their own title.
         first = re.match(r'\s*<h1\b[^>]*>', body)
         head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
-        return self.frame(title, rel, f'<div class=path>{html.escape(rel)}</div>{head}{shown}{body}', nonce)
+        edit = '' if self.locked(rel) else ' <button id=edit title="Edit this page (Cmd+E)">Edit</button>'
+        return self.frame(title, rel, f'<div class=path>{html.escape(rel)}{edit}</div>{head}{shown}{body}', nonce)
 
     def home(self, nonce):
         """The folder's front page: what changed lately."""
@@ -241,9 +333,9 @@ class Folder:
         return self.frame(os.path.basename(self.root), '', f'<h1>{name}</h1><p><button class=find>Find a page</button></p>{start}{body}', nonce)
 
     def frame(self, title, rel, main, nonce):
-        """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments."""
+        """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing."""
         return document(title, f'data-folder="{html.escape(self.name)}" data-path="{html.escape(rel)}"', main,
-                        ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments')))
+                        ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor')))
 
 
 def document(title, attrs, main, end=''):
@@ -315,7 +407,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = U.unquote(asked.path).lstrip('/')
         nonce = secrets.token_hex(12)
         try:
-            if path in ('_style.css', '_reader.js', '_comments.js'):
+            if path in ('_style.css', '_reader.js', '_comments.js', '_editor.js'):
                 return self.answer(read(os.path.join(HERE, path[1:])), 'text/css' if path.endswith('css') else 'text/javascript')
             if path == '':
                 rows = ''.join(f'<li><a class=pg href="/{U.quote(n)}/">{html.escape(os.path.basename(f["root"]))}</a><span class=path>{html.escape(f["root"])}</span></li>'
@@ -336,6 +428,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if rest.startswith('_links/'):
                 rel = here.at_path(rest[7:])
                 return self.json(here.links_to(rel) if rel else [])
+            if rest.startswith('_source/'):
+                rel = here.at_path(rest[8:])
+                return self.json(here.source(rel)) if rel else self.send_error(404, 'No such page')
             is_peek = rest.startswith('_peek/')
             rel = here.at_path(rest[6:] if is_peek else rest)
             if not rel:
@@ -348,11 +443,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.answer(f.read(), mimetypes.guess_type(rel)[0] or 'application/octet-stream')
         except (BrokenPipeError, ConnectionResetError):
             pass
+        except Refused as no:
+            self.json({'error': str(no)}, no.status)
         except Exception as err:  # shown in the page, so a broken page says why
             self.answer(f'Could not show {path}: {err}', 'text/plain', status=500)
 
-    def json(self, data):
-        self.answer(json.dumps(data), 'application/json')
+    def do_POST(self):
+        """Save a page: /<folder>/_save/<path>, with {"text", "was"}."""
+        Handler.last = time.time()
+        host = self.headers.get('Host')
+        # A browser says which site a request comes from, and no page can change that. Only the reader's own may save.
+        if host not in (f'localhost:{PORT}', f'127.0.0.1:{PORT}') or self.headers.get('Origin') != f'http://{host}' \
+                or self.headers.get('Content-Type') != 'application/json':
+            return self.send_error(403)
+        try:
+            size = int(self.headers.get('Content-Length') or 0)
+            if not 0 < size <= 2 * BIG:
+                raise Refused(413, 'This page is too big to save here.')
+            name, _, rest = U.unquote(U.urlparse(self.path).path).lstrip('/').partition('/')
+            here = folder(name)
+            rel = here.at_path(rest[6:]) if here and rest.startswith('_save/') else None
+            if not rel:
+                raise Refused(404, 'This file is no longer there.')
+            asked = json.loads(self.rfile.read(size))
+            if not isinstance(asked, dict) or not isinstance(asked.get('text'), str) or not isinstance(asked.get('was'), str):
+                raise Refused(400, 'That wasn\u2019t a page to save.')
+            self.json({'version': here.save(rel, asked['text'], asked['was'])})
+        except Refused as no:
+            self.json({'error': str(no)}, no.status)
+        except (ValueError, OSError) as err:
+            self.json({'error': f'Could not save: {err}'}, 500)
+
+    def json(self, data, status=200):
+        self.answer(json.dumps(data), 'application/json', status=status)
 
     def answer(self, body, kind, nonce='', status=200):
         data = body.encode('utf8') if isinstance(body, str) else body

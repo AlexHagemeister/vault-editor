@@ -1,5 +1,5 @@
 """Run: python3 tests/test_reader.py"""
-import http.client, json, os, pathlib, subprocess, sys, tempfile, time, unittest
+import http.client, json, os, pathlib, shutil, subprocess, sys, tempfile, time, unittest
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
@@ -25,6 +25,8 @@ class Pages(unittest.TestCase):
             'img/pic.png': 'x', '.env': 'KEY=1', '.git/x.md': 'x', '.private/p.md': 'private', '.claude/skills/s/SKILL.md': 'x',
             'keys.json': '{}', 'app.py': 'x', 'node_modules/m/README.md': 'x', 'logs/old.md': 'red door', 'home/README.md': 'x', 'README.md': 'x'})
         self.f = reader.Folder('n', self.root)
+        home, reader.HOME = reader.HOME, self.root + '-state'
+        self.addCleanup(lambda: (shutil.rmtree(reader.HOME, ignore_errors=True), setattr(reader, 'HOME', home)))
 
     def body(self, text):
         pathlib.Path(self.root, 'a.md').write_text(text)
@@ -85,6 +87,70 @@ class Pages(unittest.TestCase):
             self.assertNotIn(p, self.f.docs())
         self.assertIn('.claude/skills/s/SKILL.md', self.f.docs())
 
+    def refused(self, status, do, *args):
+        with self.assertRaises(reader.Refused) as no:
+            do(*args)
+        self.assertEqual(no.exception.status, status, no.exception)
+
+    def test_saving(self):
+        path = pathlib.Path(self.root, 'home/house.md')
+        first = path.read_bytes()
+        os.chmod(path, 0o640)
+        inode = path.stat().st_ino
+        was = self.f.source('home/house.md')
+        now = self.f.save('home/house.md', 'Shorter. é\n', was['version'])
+        self.assertEqual(path.read_text('utf8'), 'Shorter. é\n')
+        self.assertEqual((path.stat().st_ino, path.stat().st_mode & 0o777), (inode, 0o640))
+        self.assertEqual(pathlib.Path(reader.HOME, 'before/n/home/house.md').read_bytes(), first)
+        self.assertEqual(self.f.source('home/house.md')['version'], now)
+        self.assertEqual([x['path'] for x in self.f.search('shorter')], ['home/house.md'])
+        # A second save from the page as first opened must not undo the one before it.
+        self.refused(409, self.f.save, 'home/house.md', 'Stale', was['version'])
+        path.write_text('Changed by something else')
+        self.refused(409, self.f.save, 'home/house.md', 'Stale', now)
+        self.assertEqual(path.read_text(), 'Changed by something else')
+        self.f.save('home/house.md', '', self.f.source('home/house.md')['version'])
+        self.assertEqual(path.read_bytes(), b'')
+
+    def test_a_save_keeps_the_kind_of_line_ending(self):
+        path = pathlib.Path(self.root, 'a.md')
+        path.write_bytes(b'\xef\xbb\xbfone\r\ntwo\r\n')
+        opened = self.f.source('a.md')
+        self.assertEqual(self.f.save('a.md', opened['text'], opened['version']), opened['version'])
+        self.f.save('a.md', opened['text'] + 'three\n', opened['version'])
+        self.assertEqual(path.read_bytes(), b'\xef\xbb\xbfone\r\ntwo\r\nthree\r\n')
+        for odd in (b'one\r\ntwo\n', b'caf\xe9', b'one\rtwo', b'a\0b'):
+            path.write_bytes(odd)
+            self.refused(415, self.f.source, 'a.md')
+
+    def test_a_failed_save_puts_the_file_back(self):
+        opened, real = self.f.source('home/house.md'), reader.write
+        self.addCleanup(setattr, reader, 'write', real)
+        calls = []
+
+        def broken(path, data, mode):
+            calls.append(mode)
+            if calls == ['wb', 'r+b']:
+                real(path, data[:3], mode)
+                raise OSError(28, 'No space left on device')
+            real(path, data, mode)
+        reader.write = broken
+        self.refused(500, self.f.save, 'home/house.md', 'New text', opened['version'])
+        self.assertEqual(self.f.source('home/house.md')['text'], opened['text'])
+
+    def test_read_only(self):
+        write(self.root, {'.vault-editor.json': '{"readOnly": ["papers/", "README.md"]}'})
+        for p in ('papers/lease.md', 'README.md'):
+            self.refused(403, self.f.source, p)
+            self.refused(403, self.f.save, p, 'x', reader.version(b'x'))
+            self.assertNotIn('id=edit', self.f.page(p, 'n'))
+        self.assertIn('id=edit', self.f.page('home/README.md', 'n'))
+        self.refused(403, self.f.source, 'img/pic.png')
+        # A mistake in the settings locks everything, never the other way round.
+        for bad in ('{', '[]', '{"readOnly": "papers"}'):
+            write(self.root, {'.vault-editor.json': bad})
+            self.refused(403, self.f.source, 'home/house.md')
+
 
 class Running(unittest.TestCase):
     """The real thing: two folders, one reader."""
@@ -98,6 +164,14 @@ class Running(unittest.TestCase):
 
     def open(self, path):
         return subprocess.run([sys.executable, str(HERE / 'server/reader.py'), 'open', path], env=self.env, capture_output=True, text=True, timeout=20)
+
+    def post(self, path, data, **headers):
+        c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
+        headers = {'Host': f'localhost:{PORT}', 'Origin': f'http://localhost:{PORT}', 'Content-Type': 'application/json',
+                   **{k.replace('_', '-'): v for k, v in headers.items()}}
+        c.request('POST', path, json.dumps(data), {k: v for k, v in headers.items() if v})
+        r = c.getresponse()
+        return r.status, r.read().decode()
 
     def get(self, path, host=f'localhost:{PORT}', method='GET'):
         c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
@@ -127,7 +201,23 @@ class Running(unittest.TestCase):
         self.assertEqual(self.get('/secret/s.md')[0], 404)
         self.assertEqual(self.get(path(one) + '..%2f..%2fsecret/s.md')[0], 404)
         self.assertEqual(self.get(path(one) + 'a.md', host='evil.example')[0], 403)
-        self.assertEqual(self.get(path(one) + 'a.md', method='POST')[0], 501)
+        # Saving works from the reader's own pages, and from nowhere else.
+        opened = json.loads(self.get(path(one) + '_source/a.md')[1])
+        new = {'text': 'saved', 'was': opened['version']}
+        file = pathlib.Path(self.tmp, 'one/notes/a.md')
+        save = path(one) + '_save/a.md'
+        for wrong in ({'Origin': 'https://evil.example'}, {'Origin': 'http://localhost:3000'}, {'Origin': 'null'}, {'Origin': None},
+                      {'Content_Type': 'text/plain'}, {'Host': 'evil.example', 'Origin': 'http://evil.example'}):
+            self.assertEqual(self.post(save, new, **wrong)[0], 403, wrong)
+        self.assertEqual(self.get(save, method='OPTIONS')[0], 501)
+        self.assertEqual(self.post('/secret/_save/s.md', new)[0], 404)
+        self.assertEqual(self.post(path(one) + '_save/..%2f..%2fsecret/s.md', new)[0], 404)
+        self.assertEqual(self.post(path(one) + '_save/new.md', new)[0], 404)
+        self.assertEqual(self.post(save, ['text'])[0], 400)
+        self.assertEqual(file.read_text(), 'first')
+        self.assertEqual(self.post(save, new)[0], 200)
+        self.assertEqual(file.read_text(), 'saved')
+        self.assertEqual(self.post(save, new)[0], 409)
         self.assertNotEqual(self.open('/').returncode, 0)
         self.assertNotEqual(self.open(os.path.expanduser('~')).returncode, 0)
 
