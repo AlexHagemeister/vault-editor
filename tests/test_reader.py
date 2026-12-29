@@ -53,6 +53,10 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.f.resolve('note', 'y/page.md'), 'y/z/note.md')
         self.assertEqual(self.f.resolve('note', 'a.md'), 'x/note.md')
         self.assertEqual(self.f.resolve('HOME/House', 'a.md'), 'home/house.md')
+        # A [[name]] at the top wins over one beside the page. A path starts beside it.
+        self.assertEqual(self.f.resolve('README', 'home/house.md', True), 'README.md')
+        self.assertEqual(self.f.resolve('README.md', 'home/house.md'), 'home/README.md')
+        self.assertIn('alt="Tom &amp; Ann"', self.body('![Tom & Ann](img/pic.png)'))
         self.assertEqual(vault.alike(self.f.resolve('Caf\u00e9', 'a.md')), 'caf\u00e9.md')
         self.assertIn('href="#h-the-roof"', self.body('[[#The Roof]]'))
         self.assertIn('house.md#h-b"', self.body('[[house#A#B]]'))
@@ -67,12 +71,15 @@ class Pages(unittest.TestCase):
             self.assertEqual(ask(t, at), '/n/home/house.md', t)
         self.assertEqual(ask('whouse#The roof'), '/n/home/house.md#h-the-roof')
         self.assertEqual(ask('phome/house.md#the-roof'), '/n/home/house.md#h-the-roof')
+        self.assertEqual(ask('wREADME', 'home'), '/n/README.md')
+        if os.path.exists(self.root + '/HOME'):  # a disk where capitals don't matter
+            self.assertEqual(ask('pHOME/House.md'), '/n/home/house.md')
         for t in ('phouse.md', 'p../../etc/x.md', 'p.private/p.md', 'pimg/pic.png', 'wnothing', 'w', 'p'):
             self.assertIsNone(ask(t), t)
 
     def test_a_nasty_page_is_quick(self):
         start = time.monotonic()
-        for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, 'https://a' + ')' * 9000, '<div>' * 4000):
+        for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, '[[a|' * 9000, 'https://a' + ')' * 9000, '<div>' * 4000):
             self.body(text)
         self.assertLess(time.monotonic() - start, 5)
 
@@ -94,6 +101,7 @@ class Pages(unittest.TestCase):
             self.assertNotIn(bad, body, bad)
 
     def test_html_that_is_fine_stays(self):
+        self.assertIn('&lt;![foo bar', self.body('<div><![foo bar</div>\n\nText'))
         self.assertIn('<details open="">', self.body('<details open><summary>More</summary>\n\nText\n\n</details>'))
         self.assertIn('H<sub>2</sub>O &amp; <kbd>K</kbd>', self.body('H<sub>2</sub>O &amp; <kbd>K</kbd>'))
         self.assertIn('href="/n/home/house.md">h</a>', self.body('<a href="home/house.md">h</a>'))

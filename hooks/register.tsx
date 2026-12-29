@@ -52,7 +52,10 @@ async function check($: EngineInterface, cwd: string, tries: { left: number }): 
     tries.left--
     try {
       const r = await $.process.run(['python3', `${$.plugin.root}/server/reader.py`, 'open', cwd], { timeoutMs: 20_000 })
-      if (r.exitCode === NOT_A_PROJECT) tries.left = 0
+      if (r.exitCode === NOT_A_PROJECT) {
+        tries.left = 0
+        return
+      }
       if (r.exitCode !== 0) throw new Error(r.stderr.trim())
       const opened = JSON.parse(r.stdout) as { at: string; url: string }
       await update($, folder, () => ({ at: opened.at, url: opened.url }))
@@ -60,7 +63,7 @@ async function check($: EngineInterface, cwd: string, tries: { left: number }): 
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       $.ui.log(`could not start the reader: ${why}`, { to: 'debug' })
-      if (tries.left === 0 && !why.includes('can\u2019t be opened')) $.ui.toast('Vault Editor could not start, so links open as before. Its README says how to see why.')
+      if (tries.left === 0) $.ui.toast('Vault Editor could not start, so links open as before. Its README says how to see why.')
     }
   }
   if (up) tries.left = TRIES

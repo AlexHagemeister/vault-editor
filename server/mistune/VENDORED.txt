@@ -3,5 +3,6 @@ From mistune-3.3.4.tar.gz on PyPI. Changes:
 - core.py doesn't need typing_extensions on older Pythons.
 - Left out, because nothing here uses them: directives/, toc.py, __main__.py, the markdown and
   rst renderers, and the abbr, def_list, math, ruby, speedup, spoiler
-  and url plugins.
+  and url plugins (and their names in plugins/__init__.py).
 3.4 and later need Python 3.10.
+../render.py also replaces plugins/table.py's _split_table_cells, so the | in [[page|words]] doesn't end a cell.

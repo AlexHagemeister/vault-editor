@@ -17,6 +17,7 @@ test('they keep their words', () => {
 test('everything else is left alone', () => {
   for (const s of ['[w](https://x.y/index.md)', '[c](src/a.ts)', '![i](a.md)', '`[[a]]`', '``[[a]] ` [[b]]``', '```\n[[a]]\n```', '~~~\n[[a]]\n~~~',
     '````\n```\n[[a]]\n```\n````', '- one\n\n  ```md\n  [[a]]\n  ```', '1. ```\n   [[a]]\n   ```', '```\nstill open [[a]]', '[[gone]]']) expect(go(s)).toBe(null)
+  expect(go('```x``` is code\n[[b]]')).toBe('```x``` is code\n[b](<wb>)')
   expect(go('```\n[[a]]\n```\n[[b]]')).toBe('```\n[[a]]\n```\n[b](<wb>)')
 })
 
@@ -31,7 +32,7 @@ function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
   on('process.run', (_: any, e: any) => (seen.ran.push(e.argv.slice(2).join(' ')),
-    { value: { exitCode, stdout: JSON.stringify({ at: 'garden', url: AT }), stderr: exitCode === 3 ? 'it can\u2019t be opened' : 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
+    { value: { exitCode, stdout: JSON.stringify({ at: 'garden', url: AT }), stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('ui.toast', (_: any, e: any) => (seen.toasts.push(e.text), { value: undefined }))
   on('ui.render', { component: 'AssistantMessage' }, ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)

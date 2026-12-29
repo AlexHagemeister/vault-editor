@@ -5,7 +5,7 @@
 export type Link = { ask: string; shown: string; whole: string }
 
 // Code, in fences and in backticks. It comes first where it starts first, so links inside it are left alone.
-const FENCE = String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(${'`'}{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^[ \t>]*\1[${'`'}~]*[ \t]*$|$(?![\s\S]))|$(?![\s\S]))`
+const FENCE = String.raw`^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(${'`'}{3,}(?![^\n]*${'`'})|~{3,})[^\n]*(?:\n[\s\S]*?(?:^[ \t>]*\1[${'`'}~]*[ \t]*$|$(?![\s\S]))|$(?![\s\S]))`
 const CODE = String.raw`(${'`'}+)(?!${'`'})(?:(?!\n\s*\n)[\s\S])*?[^${'`'}]\2(?!${'`'})`
 const WIKI = String.raw`!?\[\[([^[\]|\\\n]+)(?:\\?\|([^\]\n]*))?\]\]`
 // The words may hold code. The address may be in <>, hold spaces or a pair of brackets, and have a "title" after it.

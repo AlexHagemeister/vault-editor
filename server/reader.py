@@ -135,13 +135,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 at = asks.get('at', [''])[0]
                 return self.json([here.from_chat(t[1:], t[0] == 'w', at) for t in asks.get('t', [])])
             if rest.startswith('_links/'):
-                rel = here.at_path(rest[7:])
+                rel = here.at(rest[7:])
                 return self.json(here.links_to(rel) if rel else [])
             if rest.startswith('_source/'):
-                rel = here.at_path(rest[8:])
+                rel = here.at(rest[8:])
                 return self.json(here.source(rel)) if rel else self.send_error(404, 'No such page')
             is_peek = rest.startswith('_peek/')
-            rel = here.at_path(rest[6:] if is_peek else rest)
+            rel = here.at(rest[6:] if is_peek else rest)
             if not rel:
                 return self.missing(f'There is no page or picture at {rest}.', f'/{U.quote(name)}/', nonce)
             if is_peek:
@@ -169,7 +169,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Refused(413, 'This page is too big to save here.')
             name, _, rest = U.unquote(U.urlparse(self.path).path).lstrip('/').partition('/')
             here = folder(name)
-            rel = here.at_path(rest[6:]) if here and rest.startswith('_save/') else None
+            rel = here.at(rest[6:]) if here and rest.startswith('_save/') else None
             if not rel:
                 raise Refused(404, 'This file is no longer there.')
             asked = json.loads(sent)

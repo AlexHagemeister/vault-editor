@@ -28,8 +28,11 @@ class Cleaner(HTMLParser):
         self.page, self.out, self.hidden = page, [], ''
 
     def clean(self, text):
-        self.feed(text)
-        self.close()
+        try:
+            self.feed(text)
+            self.close()
+        except (AssertionError, NotImplementedError):  # how html.parser gives up on a broken <![
+            return html.escape(text)
         return ''.join(self.out)
 
     def add(self, text):
@@ -84,7 +87,7 @@ def anchor(url):
 
 
 # ---- What only Obsidian has, as rules for mistune ----
-WIKI = r'!?\[\[(?P<wiki_to>[^\[\]|\\\n]+)(?:\\?\|(?P<wiki_as>[^\]\n]*))?\]\]'
+WIKI = r'!?\[\[(?P<wiki_to>[^\[\]|\\\n]{1,300})(?:\\?\|(?P<wiki_as>[^\]\n]{0,500}))?\]\]'
 # What to step over, or count, to find where an inline note ends.
 IN_NOTE = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)|\\.|[\[\]]', re.S)
 LONGEST_NOTE = 5000
@@ -99,7 +102,7 @@ def parse_wiki(inline, m, state):
         return m.end()
     inside = state.copy()
     inside.src, inside.in_link = words or to, True
-    state.append_token({'type': 'link', 'children': inline.render(inside), 'attrs': {'url': to}})
+    state.append_token({'type': 'link', 'children': inline.render(inside), 'attrs': {'url': to, 'is_wiki': True}})
     return m.end()
 
 
@@ -150,13 +153,13 @@ table._split_table_cells = split_cells
 
 
 class Page(mistune.HTMLRenderer):
-    """Draws one page. `find` gives the address of the file a link names, or None."""
+    """Draws one page. `find` gives the path and address of the file a link names, or None."""
 
     def __init__(self, find):
         super().__init__(escape=False)
         self.find, self.ids = find, {}
 
-    def link(self, text, url, title=None):
+    def link(self, text, url, title=None, is_wiki=False):
         # `text` is already HTML.
         if url.startswith('#'):
             return f'<a href="{html.escape(anchor(url)) or "#"}">{text}</a>'
@@ -164,18 +167,18 @@ class Page(mistune.HTMLRenderer):
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{text}</a>'
         if re.match(r'[a-z][a-z0-9+.-]+:', url, re.I):
             return f'<a class="other" title="{html.escape(url)}">{text}</a>'
-        found = self.find(url)
+        found = self.find(url, is_wiki)
         if not found:
             return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
         return f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
 
-    def image(self, text, url, title=None, width=''):
-        alt = html.escape(striptags(text))
+    def image(self, text, url, title=None, width='', is_wiki=False):
+        alt = html.escape(html.unescape(striptags(text)))
         if re.match(r'https?:', url, re.I):
             # Loading it would tell its host that the page was opened.
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{alt or "picture on the web"}</a>'
-        found = self.find(url)
+        found = self.find(url, is_wiki)
         return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
 
     def heading(self, text, level, **attrs):
@@ -203,7 +206,7 @@ def _item(r, text, key, index):
 def to_html(text, find):
     page = Page(find)
     md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian])
-    page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width))
+    page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
     page.register('footnote_ref', _ref)
     page.register('footnote_item', _item)
     page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')

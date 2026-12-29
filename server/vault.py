@@ -200,12 +200,16 @@ class Folder:
                 return rel
         return None
 
-    def resolve(self, target, page=''):
-        """The file a link on `page` names, or None."""
+    def resolve(self, target, page='', is_wiki=False):
+        """The file a link on `page` names, or None. A [[name]] is a file at the top first; a [path](name) starts beside the page."""
         t = U.unquote(target).split('#')[0].strip()
         if not t:
             return page or None
         tail = ''
+        if is_wiki and '/' not in t:
+            at_top = self.at(t)
+            if at_top:
+                return at_top
         if '/' in t:
             # A path that isn't there may still name the end of one, never just a file of the same name.
             tail = '/' + alike(re.sub(r'^(\.{0,2}/)+', '', bare(t)))
@@ -213,7 +217,7 @@ class Folder:
                      ) or self.at_path(t.lstrip('/')) or self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t)))
             if found:
                 return self.as_named(found)
-        elif os.path.splitext(t)[1]:
+        elif not is_wiki and os.path.splitext(t)[1]:
             beside = self.at_path(os.path.join(os.path.dirname(page), t))
             if beside:
                 return beside
@@ -223,6 +227,11 @@ class Folder:
         beside = os.path.dirname(page) + '/'
         return min(same_name, key=lambda p: (not is_page(p), not p.startswith(beside), p.count('/'), p)) if same_name else None
 
+    def at(self, path):
+        """The file at a path, as at_path gives it, spelled as on disk."""
+        rel = self.at_path(path)
+        return rel and self.as_named(rel)
+
     def as_named(self, rel):
         """A path the way the disk spells it. Some disks answer to any capitals."""
         self.scan(30)
@@ -231,14 +240,14 @@ class Folder:
     def from_chat(self, target, is_wiki, at):
         """The address of the page a link in a chat message names, or None. `at` is where the session is in this folder."""
         if is_wiki:
-            rel = self.resolve(target, os.path.join(at, '_'))
+            rel = self.resolve(target, os.path.join(at, '_'), True)
         else:
             path = re.sub(r':\d+(-\d+)?$', '', U.unquote(target).split('#')[0])
             if os.path.isabs(path):
                 tries = [os.path.relpath(os.path.realpath(path), self.root)]
             else:
                 tries = [os.path.normpath(os.path.join(at, path)), os.path.normpath(path)]
-            rel = next(filter(None, map(self.at_path, tries)), None)
+            rel = next(filter(None, map(self.at, tries)), None)
         return self.url(rel) + anchor(target) if rel and is_page(rel) else None
 
     def locked(self, rel):
@@ -311,8 +320,8 @@ class Folder:
         """A page's title, properties and body as HTML."""
         props, text = properties(read(self.full(rel)))
 
-        def find(target):
-            to = self.resolve(target, rel)
+        def find(target, is_wiki):
+            to = self.resolve(target, rel, is_wiki)
             return (to, self.url(to)) if to else None
         return title_of(props, rel), props, to_html(text, find)
 
@@ -353,7 +362,7 @@ class Folder:
                 text = read(self.full(other))
             except OSError:
                 continue  # gone since the last look
-            found = {t.strip() for some in LINK.findall(text) for t in some if t and stem(U.unquote(t)) == name}
-            if any(self.resolve(t, other) == rel for t in found):
+            found = {(t.strip(), n == 0) for some in LINK.findall(text) for n, t in enumerate(some) if t and stem(U.unquote(t)) == name}
+            if any(self.resolve(t, other, is_wiki) == rel for t, is_wiki in found):
                 out.append({'path': other, 'title': d.title})
         return sorted(out, key=lambda x: x['path'])
