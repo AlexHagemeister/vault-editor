@@ -1,115 +1,196 @@
 """Markdown to HTML, the way Obsidian reads it: [[links]], ![[embeds]], footnotes
-(both kinds), tables, task lists. Uses the copy of mistune beside this file."""
+(both kinds), tables, task lists. Extends the copy of mistune beside this file."""
 import html, os, re, sys
+from html.parser import HTMLParser
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mistune  # noqa: E402
+from mistune.plugins import table  # noqa: E402
 from mistune.util import striptags  # noqa: E402
 
 IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg')
-CODE = re.compile(r'^[ \t>]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t>]*\1[`~]*[ \t]*$|\Z)|(?<!`)(`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)\2(?!`)', re.S | re.M)
-WIKI = re.compile(r'(!?)\[\[([^\]|\\\n]+)(?:\\?\|([^\]\n]*))?\]\]')
-# Tags a page has no need of. Scripts can't run anyway: the content policy blocks them.
-UNSAFE = re.compile(r'</?(?:script|style|iframe|object|embed|form|input|button|textarea|select|meta|link|base|svg|math|template)\b[^>]*>', re.I)
+# HTML a page may use. Any other tag is dropped, or shown as text when HTML has no such tag.
+TAGS = set('a abbr b bdi bdo blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption '
+           'figure font h1 h2 h3 h4 h5 h6 hr i ins kbd li mark ol p pre q rp rt ruby s samp small span strike strong sub '
+           'summary sup table tbody td tfoot th thead time tr tt u ul var wbr'.split())
+DROPPED = set('html head body title meta link base script style noscript template iframe frame frameset object embed param '
+              'applet form input button textarea select option label fieldset svg g path rect circle line polygon defs use '
+              'math canvas video audio source track picture section article header footer main nav aside dialog'.split())
+ATTRS = set('align valign colspan rowspan open start reversed value width height title lang dir color'.split())
+
+
+class Cleaner(HTMLParser):
+    """Rebuilds a page's own HTML from the parts that are safe. What isn't known to be safe can't get through."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=False)
+        self.page, self.out, self.hidden = page, [], ''
+
+    def clean(self, text):
+        try:
+            self.feed(text)
+            self.close()
+        except (AssertionError, NotImplementedError):  # how html.parser gives up on a broken <![
+            return html.escape(text)
+        return ''.join(self.out)
+
+    def add(self, text):
+        if not self.hidden:
+            self.out.append(text)
+
+    def handle_starttag(self, tag, attrs):
+        given = {k: v or '' for k, v in reversed(attrs)}
+        if tag == 'img':
+            self.add(self.page.image(html.escape(given.get('alt', '')), given.get('src', '')))
+        elif tag == 'a' and 'href' in given:
+            self.add(self.page.link('', given['href'])[:-len('</a>')])
+        elif tag in TAGS:
+            kept = ''.join(f' {k}="{html.escape(v)}"' for k, v in given.items() if k in ATTRS)
+            self.add(f'<{tag}{kept}>')
+        elif tag not in DROPPED:
+            self.add(html.escape(self.get_starttag_text()))
+        elif tag in ('script', 'style'):
+            self.hidden = tag
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.hidden = ''
+
+    def handle_endtag(self, tag):
+        if tag == self.hidden:
+            self.hidden = ''
+        elif tag in TAGS:
+            self.add(f'</{tag}>')
+        elif tag not in DROPPED:
+            self.add(html.escape(f'</{tag}>'))
+
+    def handle_data(self, data):
+        self.add(html.escape(data, quote=False))
+
+    def handle_entityref(self, name):
+        self.add(f'&{name};')
+
+    def handle_charref(self, name):
+        self.add(f'&#{name};')
 
 
 def slug(text):
     return re.sub(r'[^\w\- ]', '', html.unescape(striptags(text))).strip().lower().replace(' ', '-')
 
 
-def notes(text):
-    """Turn each inline note, ^[like this], into a numbered one."""
-    out, found, at = [], [], 0
-    while True:
-        start = text.find('^[', at)
-        if start < 0:
+def anchor(url):
+    """The part of a link after #, as the id of a heading on the page. A block (#^id) has none."""
+    part = unquote(url).rpartition('#')[2] if '#' in url else ''
+    # The h- keeps a heading's id from being one the reader's own page uses.
+    return f'#h-{slug(part)}' if part and not part.startswith('^') else ''
+
+
+# ---- What only Obsidian has, as rules for mistune ----
+WIKI = r'!?\[\[(?P<wiki_to>[^\[\]|\\\n]{1,300})(?:\\?\|(?P<wiki_as>[^\]\n]{0,500}))?\]\]'
+# What to step over, or count, to find where an inline note ends.
+IN_NOTE = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)|\\.|[\[\]]', re.S)
+LONGEST_NOTE = 5000
+
+
+def parse_wiki(inline, m, state):
+    """[[page]], [[page|words]], and ![[picture]] with ![[picture|300]]."""
+    to, words = m['wiki_to'].strip(), (m['wiki_as'] or '').strip()
+    if m[0][0] == '!' and to.lower().endswith(IMAGES):
+        size = re.match(r'(\d+)(?:x\d+)?$', words)
+        state.append_token({'type': 'picture', 'raw': '' if size else words, 'attrs': {'url': to, 'width': size[1] if size else ''}})
+        return m.end()
+    inside = state.copy()
+    inside.src, inside.in_link = words or to, True
+    state.append_token({'type': 'link', 'children': inline.render(inside), 'attrs': {'url': to, 'is_wiki': True}})
+    return m.end()
+
+
+def parse_note(inline, m, state):
+    """^[an inline note], which joins the numbered footnotes."""
+    depth = 1
+    for b in IN_NOTE.finditer(state.src, m.end(), m.end() + LONGEST_NOTE):
+        depth += (b[0] == '[') - (b[0] == ']')
+        if not depth:
             break
-        depth, end = 0, start + 1
-        for end in range(start + 1, len(text)):
-            c = text[end]
-            depth += (c == '[') - (c == ']')
-            if depth == 0 or text.startswith('\n\n', end):
-                break
-        if depth or text[start - 1:start] in ('\\', '['):
-            out.append(text[at:start + 2])
-            at = start + 2
-            continue
-        found.append(re.sub(r'\s+', ' ', text[start + 2:end]).strip())
-        out.append(f'{text[at:start]}[^inline-note-{len(found)}]')
-        at = end + 1
-    out.append(text[at:])
-    return ''.join(out) + ''.join(f'\n\n[^inline-note-{n}]: {t}' for n, t in enumerate(found, 1))
+    else:
+        state.append_token({'type': 'text', 'raw': m[0]})
+        return m.end()
+    env = state.env
+    notes = env['footnotes'] = env.get('footnotes') or []
+    key = f'\0{len(notes)}'  # no written footnote can have this name
+    env.setdefault('ref_footnotes', {})[key] = re.sub(r'\s+', ' ', state.src[m.end():b.start()])
+    notes.append(key)
+    env.setdefault('footnote_indexes', {})[key] = len(notes) - 1
+    state.append_token({'type': 'footnote_ref', 'raw': key, 'attrs': {'index': len(notes)}})
+    return b.end()
 
 
-def prepare(text):
-    """Turn the syntax only Obsidian has into plain markdown. Code stays as written."""
-    code = []
+def parse_web(inline, m, state):
+    """A bare web address, without the punctuation or ** that comes after it."""
+    url = m[0]
+    while url[-1] in '?!.,:;*_~\'"]' or (url[-1] == ')' and url.count(')') > url.count('(')):
+        url = url[:-1]
+    if state.in_link:
+        inline.process_text(url, state)
+    else:
+        state.append_token({'type': 'link', 'children': [{'type': 'text', 'raw': url}], 'attrs': {'url': url}})
+    return m.start() + len(url)
 
-    def hide(m):
-        code.append(m[0])
-        return f'\0{len(code) - 1}\0'
 
-    def wiki(m):
-        name = m[2].strip()
-        if m[1] and name.lower().endswith(IMAGES):
-            return f'![](<{name}>)'
-        return f'[{(m[3] or name).strip()}](<{name}>)'
-    text = CODE.sub(hide, text.replace('\0', ''))
-    text = notes(WIKI.sub(wiki, text))
-    return re.sub('\0(\\d+)\0', lambda m: code[int(m[1])], text)
+def obsidian(md):
+    md.inline.register('wiki', WIKI, parse_wiki, before='link')
+    md.inline.register('note', r'\^\[', parse_note, before='link')
+    md.inline.register('web', r'https?://[^\s<]+', parse_web)
+
+
+def split_cells(text, split=table._split_table_cells):
+    """The cells of a table's row. The | in [[page|words]] doesn't end one."""
+    return split(re.sub(r'(\[\[[^\[\]|\\]+)\|(?=[^\[\]|]*\]\])', r'\1\\|', text))
+
+
+table._split_table_cells = split_cells
 
 
 class Page(mistune.HTMLRenderer):
-    """Draws one page. `find` gives the address of the file a link names, or None."""
+    """Draws one page. `find` gives the path and address of the file a link names, or None."""
 
     def __init__(self, find):
         super().__init__(escape=False)
         self.find, self.ids = find, {}
 
-    def link(self, text, url, title=None):
+    def link(self, text, url, title=None, is_wiki=False):
         # `text` is already HTML.
         if url.startswith('#'):
-            return f'<a href="{html.escape(url)}">{text}</a>'
+            return f'<a href="{html.escape(anchor(url)) or "#"}">{text}</a>'
         if re.match(r'(https?|mailto):', url, re.I):
-            return f'<a class="web" href="{html.escape(html.unescape(url))}" rel="noreferrer">{text}</a>'
+            return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{text}</a>'
         if re.match(r'[a-z][a-z0-9+.-]+:', url, re.I):
             return f'<a class="other" title="{html.escape(url)}">{text}</a>'
-        found = self.find(url)
+        found = self.find(url, is_wiki)
         if not found:
-            return f'<a class="dead" title="No page found: {html.escape(url)}">{text}</a>'
+            return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
-        frag = '#' + slug(unquote(url.split('#', 1)[1])) if '#' in url else ''
-        return f'<a class="pg" title="{html.escape(rel)}" href="{to}{frag}">{text}</a>'
+        return f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
 
-    def image(self, text, url, title=None):
-        alt = html.escape(striptags(text))
+    def image(self, text, url, title=None, width='', is_wiki=False):
+        alt = html.escape(html.unescape(striptags(text)))
         if re.match(r'https?:', url, re.I):
             # Loading it would tell its host that the page was opened.
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{alt or "picture on the web"}</a>'
-        found = self.find(url)
-        return f'<img src="{found[1]}" alt="{alt}">' if found else f'<a class="dead" title="No picture found: {html.escape(url)}">{alt or html.escape(url)}</a>'
+        found = self.find(url, is_wiki)
+        return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
 
     def heading(self, text, level, **attrs):
         name = slug(text) or 'section'
         n = self.ids[name] = self.ids.get(name, -1) + 1
-        return f'<h{level} id="{html.escape(name + (f"-{n}" if n else ""))}">{text}</h{level}>\n'
-
-    def raw(self, text):
-        text = UNSAFE.sub('', text)
-        text = re.sub(r'\s(?:id|class|style|on\w+)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', '', text, flags=re.I)
-
-        def swap(m):
-            alt = re.search(r'\balt=["\']([^"\']*)', m[0])
-            return self.image(html.unescape(alt[1]) if alt else '', html.unescape(m[1]))
-        text = re.sub(r'<img\b[^>]*?\ssrc=["\']([^"\']*)["\'][^>]*>', swap, text, flags=re.I)
-        return re.sub(r'<a\b[^>]*?\shref=["\']([^"\']*)["\'][^>]*>', lambda m: self.link('', html.unescape(m[1]))[:-4], text, flags=re.I)
+        return f'<h{level} id="h-{html.escape(name + (f"-{n}" if n else ""))}">{text}</h{level}>\n'
 
     def inline_html(self, text):
-        return self.raw(text)
+        return Cleaner(self).clean(text)
 
     def block_html(self, text):
-        return self.raw(text) + '\n'
+        return Cleaner(self).clean(text) + '\n'
 
 
 def _ref(r, key, index):
@@ -124,8 +205,9 @@ def _item(r, text, key, index):
 
 def to_html(text, find):
     page = Page(find)
-    md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'url', 'mark'])
+    md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian])
+    page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
     page.register('footnote_ref', _ref)
     page.register('footnote_item', _item)
     page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')
-    return md(prepare(text))
+    return md(text)

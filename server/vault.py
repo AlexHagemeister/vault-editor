@@ -1,0 +1,368 @@
+"""The files in one folder: listing, reading, finding, and saving them.
+
+Only markdown, pictures and PDFs count, and nothing in hidden folders except .claude.
+"""
+import hashlib, json, os, re, threading, time, unicodedata
+import urllib.parse as U
+
+from render import IMAGES, anchor, to_html
+
+HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
+PAGES = ('.md', '.markdown')
+SHOWN = PAGES + IMAGES + ('.pdf',)
+SKIP = {'node_modules', 'venv', 'site-packages', '__pycache__', 'worktrees'}
+BIG = 4_000_000
+CONFIG = '.vault-editor.json'
+# Versions a save replaced are kept for a month, the last KEEP of each page.
+FORGET = 30 * 86400
+KEEP = 50
+# One save at a time, in every folder. Also held while the reader quits, so it never stops halfway through one.
+SAVING = threading.Lock()
+LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\((?:<([^>#:\n]+)|([^)>#:\s]+))')
+
+
+def allowed(rel):
+    """Whether a path in a folder may be shown: the right kind of file, in no hidden or skipped folder."""
+    parts = rel.split('/')
+    return (rel.lower().endswith(SHOWN) and not parts[-1].startswith('.')
+            and all(p == '.claude' or not (p.startswith('.') or p in SKIP) for p in parts[:-1]))
+
+
+def is_page(rel):
+    return rel.lower().endswith(PAGES)
+
+
+def bare(path):
+    return re.sub(r'\.(md|markdown)$', '', path, flags=re.I)
+
+
+def alike(path):
+    """A path as it is compared: capitals don't matter, and an accent is one letter however it was typed."""
+    return unicodedata.normalize('NFC', path).lower()
+
+
+def stem(path):
+    return alike(bare(os.path.basename(path.strip())))
+
+
+def properties(text):
+    """A file's frontmatter, and the rest."""
+    m = re.match(r'---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)', text, re.S)
+    return (m[1], text[m.end():]) if m else ('', text)
+
+
+def title_of(props, rel):
+    m = re.search(r'''^title:\s*(["']?)(.*?)\1\s*$''', props, re.M)
+    return m[2] if m and m[2] else bare(os.path.basename(rel))
+
+
+def plain(text):
+    """Markdown with its links cut down to their labels, for a line of a search result."""
+    text = re.sub(r'\[\[(?:[^\]|]*\|)?([^\]]*)\]\]', r'\1', text)
+    text = re.sub(r'\]\([^)]*\)', ']', text)
+    return re.sub(r'\s+', ' ', re.sub(r'[\[\]*`^>#]', '', text)).strip()
+
+
+def open_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def write(path, data, mode):
+    with open(path, mode) as f:
+        f.write(data)
+        f.truncate()
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def read(path):
+    with open(path, encoding='utf8', errors='replace') as f:
+        return f.read()
+
+
+def same(path):
+    """A path on disk as it is compared, with links on disk followed."""
+    return alike(os.path.realpath(path))
+
+
+def settings_lock(at, page):
+    """Why the settings file in the folder `at` keeps `page` from being edited, or ''."""
+    file = os.path.join(at, CONFIG)
+    try:
+        with open(file, encoding='utf8') as f:
+            settings = json.load(f)
+        paths = settings.pop('readOnly', [])
+        if settings:
+            raise ValueError(f'it doesn\u2019t know the setting \u201c{next(iter(settings))}\u201d')
+        if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+            raise ValueError('readOnly is a list of folders and pages')
+        for p in paths:
+            if not os.path.exists(os.path.join(at, p.strip().strip('/'))):
+                raise ValueError(f'there is no \u201c{p}\u201d')
+    except FileNotFoundError:
+        return ''
+    except (OSError, ValueError, AttributeError, TypeError) as err:
+        return f'Nothing here can be edited until {file} is fixed: {err}.'
+    if any((page + '/').startswith(same(os.path.join(at, p.strip().strip('/'))).rstrip('/') + '/') for p in paths):
+        return f'{file} makes this page read-only.'
+    return ''
+
+
+def keep_before(name, rel, data):
+    """Store the text a save replaces: the last KEEP versions of a page. Gives where it is."""
+    into = os.path.join(HOME, 'before', name, rel)
+    os.makedirs(into, mode=0o700, exist_ok=True)
+    kept = os.path.join(into, f'{time.strftime("%Y-%m-%d %H.%M.%S")} {time.time_ns() % 10**9:09}{os.path.splitext(rel)[1]}')
+    write(kept, data, 'wb')
+    for old in sorted(os.listdir(into))[:-KEEP]:
+        os.remove(os.path.join(into, old))
+    return kept
+
+
+def forget_old():
+    """Delete stored versions that are over a month old."""
+    for d, _, files in os.walk(os.path.join(HOME, 'before'), topdown=False):
+        for n in files:
+            if time.time() - os.path.getmtime(os.path.join(d, n)) > FORGET:
+                os.remove(os.path.join(d, n))
+        if not os.listdir(d):
+            os.rmdir(d)
+
+
+class Refused(Exception):
+    """A save or an edit that can't go ahead. `status` is the answer's, and the message is shown."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def version(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Doc:
+    """What finding needs to know about one page."""
+
+    def __init__(self, full, rel, stamp):
+        text = read(full)
+        self.stamp = stamp
+        self.title = title_of(properties(text)[0], rel)
+        self.low = text.lower()
+        # The file names its links point at, to find what links to a page.
+        self.targets = {stem(U.unquote(t)) for some in LINK.findall(text) for t in some if t}
+
+
+class Folder:
+    def __init__(self, name, root):
+        self.name, self.root = name, root
+        self.names, self._docs, self.scanned = {}, {}, 0.0
+        self.lock = threading.Lock()
+
+    def full(self, rel):
+        return os.path.join(self.root, rel)
+
+    def scan(self, age=5):
+        """List the files and read the pages that changed. At most every `age` seconds."""
+        with self.lock:
+            if time.time() - self.scanned < age:
+                return
+            names, docs = {}, {}
+            for d, subs, files in os.walk(self.root):
+                subs[:] = [s for s in subs if s == '.claude' or not (s.startswith('.') or s in SKIP)]
+                for n in files:
+                    full = os.path.join(d, n)
+                    rel = os.path.relpath(full, self.root)
+                    # A link on disk may lead out of the folder.
+                    if not allowed(rel) or (os.path.islink(full) and not self.at_path(rel)):
+                        continue
+                    try:
+                        s = os.stat(full)
+                        if is_page(rel) and s.st_size < BIG:
+                            old = self._docs.get(rel)
+                            docs[rel] = old if old and old.stamp == s.st_mtime else Doc(full, rel, s.st_mtime)
+                        names.setdefault(stem(rel), []).append(rel)
+                    except OSError:
+                        pass  # gone since it was listed
+            self.names, self._docs, self.scanned = names, docs, time.time()
+
+    def docs(self):
+        self.scan()
+        return self._docs
+
+    def at_path(self, path):
+        """The file at a path from the root, or None if it isn't there or may not be shown."""
+        for end in ('', '.md'):
+            full = os.path.realpath(self.full(path + end))
+            rel = os.path.relpath(full, self.root)
+            if os.path.isfile(full) and not rel.startswith('..') and allowed(rel):
+                return rel
+        return None
+
+    def resolve(self, target, page='', is_wiki=False):
+        """The file a link on `page` names, or None. A [[name]] is a file at the top first; a [path](name) starts beside the page."""
+        t = U.unquote(target).split('#')[0].strip()
+        if not t:
+            return page or None
+        tail = ''
+        if is_wiki and '/' not in t:
+            at_top = self.at(t)
+            if at_top:
+                return at_top
+        if '/' in t:
+            # A path that isn't there may still name the end of one, never just a file of the same name.
+            tail = '/' + alike(re.sub(r'^(\.{0,2}/)+', '', bare(t)))
+            found = (self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t))) if t.startswith('.') else None
+                     ) or self.at_path(t.lstrip('/')) or self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t)))
+            if found:
+                return self.as_named(found)
+        elif not is_wiki and os.path.splitext(t)[1]:
+            beside = self.at_path(os.path.join(os.path.dirname(page), t))
+            if beside:
+                return beside
+        self.scan(30)
+        same_name = [p for p in self.names.get(stem(t), []) if ('/' + alike(bare(p))).endswith(tail)]
+        # As in Obsidian: the nearest one below the page's own folder, or else the one nearest the top.
+        beside = os.path.dirname(page) + '/'
+        return min(same_name, key=lambda p: (not is_page(p), not p.startswith(beside), p.count('/'), p)) if same_name else None
+
+    def at(self, path):
+        """The file at a path, as at_path gives it, spelled as on disk."""
+        rel = self.at_path(path)
+        return rel and self.as_named(rel)
+
+    def as_named(self, rel):
+        """A path the way the disk spells it. Some disks answer to any capitals."""
+        self.scan(30)
+        return next((p for p in self.names.get(stem(rel), []) if alike(p) == alike(rel)), rel)
+
+    def from_chat(self, target, is_wiki, at):
+        """The address of the page a link in a chat message names, or None. `at` is where the session is in this folder."""
+        if is_wiki:
+            rel = self.resolve(target, os.path.join(at, '_'), True)
+        else:
+            path = re.sub(r':\d+(-\d+)?$', '', U.unquote(target).split('#')[0])
+            if os.path.isabs(path):
+                tries = [os.path.relpath(os.path.realpath(path), self.root)]
+            else:
+                tries = [os.path.normpath(os.path.join(at, path)), os.path.normpath(path)]
+            rel = next(filter(None, map(self.at, tries)), None)
+        return self.url(rel) + anchor(target) if rel and is_page(rel) else None
+
+    def locked(self, rel):
+        """Why a page can't be edited here, or ''.
+
+        A settings file in any folder above the page counts, also above the folder that
+        was opened. One that can't be understood locks its folder, so a slip never unlocks a page.
+        """
+        if not is_page(rel):
+            return 'Only markdown pages can be edited here.'
+        page = same(self.full(rel))
+        at = os.path.dirname(self.full(rel))
+        while True:
+            why = settings_lock(at, page)
+            if why:
+                return why
+            if at == os.path.dirname(at):
+                break
+            at = os.path.dirname(at)
+        return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
+
+    def source(self, rel):
+        """A page's text for the editor, and the version it is."""
+        why = self.locked(rel)
+        if why:
+            raise Refused(403, why)
+        data = open_bytes(self.full(rel))
+        try:
+            text = data.decode('utf8')
+        except UnicodeDecodeError:
+            raise Refused(415, 'This file isn\u2019t plain UTF-8 text, so editing it here could damage it.')
+        bare_lf = text.count('\n') - text.count('\r\n')
+        if '\0' in text or text.count('\r') != text.count('\r\n') or ('\r\n' in text and bare_lf):
+            raise Refused(415, 'This file mixes kinds of line endings, so editing it here would change more than you typed.')
+        return {'text': text.replace('\r\n', '\n'), 'version': version(data)}
+
+    def save(self, rel, text, was):
+        """Write a page, if it is still the version that was opened. Gives the new version.
+
+        The file is written in place, which keeps its creation date and tags. The
+        text it replaces is stored first, so a failed or mistaken save can be undone.
+        """
+        with SAVING:
+            now = self.source(rel)
+            if now['version'] != was:
+                raise Refused(409, 'This file changed after you opened it.')
+            full = self.full(rel)
+            old = open_bytes(full)
+            data = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n' if b'\r\n' in old else '\n').encode('utf8')
+            if data == old:
+                return was
+            kept = keep_before(self.name, rel, old)
+            if version(open_bytes(full)) != was:
+                raise Refused(409, 'This file changed after you opened it.')
+            try:
+                write(full, data, 'r+b')
+            except OSError as err:
+                try:
+                    write(full, old, 'r+b')
+                except OSError:
+                    raise Refused(500, f'Saving failed ({err.strerror}). The text from before is in {kept}.')
+                raise Refused(500, f'Saving failed ({err.strerror}). The file is as it was.')
+            self.scanned = 0.0
+            return version(data)
+
+    def url(self, rel):
+        return f'/{U.quote(self.name)}/{U.quote(rel)}'
+
+    def render(self, rel):
+        """A page's title, properties and body as HTML."""
+        props, text = properties(read(self.full(rel)))
+
+        def find(target, is_wiki):
+            to = self.resolve(target, rel, is_wiki)
+            return (to, self.url(to)) if to else None
+        return title_of(props, rel), props, to_html(text, find)
+
+    def search(self, query, limit=30):
+        """Pages whose text holds every word of the query, the likeliest first."""
+        q = query.lower().strip()
+        words = q.split()
+        if not words:
+            return []
+        docs, hits = self.docs(), []
+        for rel, d in docs.items():
+            name = f'{d.title} {rel}'.lower()
+            if not all(w in d.low or w in name for w in words):
+                continue
+            score = sum(20 for w in words if w in name) + min(10, min(d.low.count(w) for w in words))
+            score += 25 if q in d.low else 0
+            # Logs and retired work come after the pages in use.
+            score -= 25 if re.search(r'(^|/)(logs?|archives?|retired|changelog\.md)(/|$)', rel, re.I) else 0
+            hits.append((-score, rel))
+        out = []
+        for _, rel in sorted(hits)[:limit]:
+            try:
+                text = plain(properties(read(self.full(rel)))[1])
+            except OSError:
+                continue  # gone since the last look
+            low = text.lower()
+            at = next((low.find(w) for w in [q] + words if w in low), 0)
+            out.append({'path': rel, 'title': docs[rel].title, 'text': text[max(0, at - 90):at + 160].strip()})
+        return out
+
+    def links_to(self, rel):
+        """The pages that link to this one."""
+        name, out = stem(rel), []
+        for other, d in self.docs().items():
+            if other == rel or name not in d.targets or stem(other) == 'index':
+                continue
+            try:
+                text = read(self.full(other))
+            except OSError:
+                continue  # gone since the last look
+            found = {(t.strip(), n == 0) for some in LINK.findall(text) for n, t in enumerate(some) if t and stem(U.unquote(t)) == name}
+            if any(self.resolve(t, other, is_wiki) == rel for t, is_wiki in found):
+                out.append({'path': other, 'title': d.title})
+        return sorted(out, key=lambda x: x['path'])

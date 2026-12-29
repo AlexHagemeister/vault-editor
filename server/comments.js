@@ -1,12 +1,13 @@
 // Comments: select text on a page, say what's off, and copy every comment as
 // one message to paste to Claude. They are kept in this browser until cleared.
-// The reader itself never saves anything. Uses el, saved, urlOf and here from reader.js.
+// Uses el, saved, urlOf and here from reader.js.
 const KEY = 'comments'
-let memory = []
+let memory = [], undo = null
 const comments = () => saved(KEY) ?? memory
-function keep(list) {
+/** Stores the comments. `removed` is what this took off the list, for Undo. */
+function keep(list, removed = null) {
+  undo = removed
   memory = list
-  copied = false  // what was copied is out of date now
   saved(KEY, list)
   drawTray()
   drawMarks()
@@ -66,7 +67,10 @@ function picked() {
     raw += node.data.slice(from, to)
   }
   if (!raw.trim()) return null
-  return { raw, at, section: headingBefore(r.startContainer), box: r.getBoundingClientRect() }
+  // Words that are on the page more than once need the ones around them too.
+  const isRepeated = map.text.indexOf(raw) !== map.text.lastIndexOf(raw)
+  const near = isRepeated ? map.text.slice(Math.max(0, at - 40), at + raw.length + 40) : ''
+  return { raw, at, near, section: headingBefore(r.startContainer), box: r.getBoundingClientRect() }
 }
 
 // ---- Marks on commented words ----
@@ -86,17 +90,26 @@ const place = (box, at) => {
 }
 const closeHint = () => { hint?.remove(); hint = null }
 const closeWriter = () => { writer?.remove(); writer = null }
+/** Whether a comment is being written that would be lost. If so, puts the cursor back in it. */
+function isWriting() {
+  const area = writer?.querySelector('textarea')
+  if (!area || area.value === area.defaultValue) return false
+  area.focus()
+  return true
+}
+addEventListener('beforeunload', e => { if (isWriting()) e.preventDefault() })
 /** Opens the box for a new comment, or for changing `old`. */
 function write(pick, old) {
+  if (isWriting()) return
   closeHint()
   closeWriter()
   hideCard()
-  const area = el('textarea', { placeholder: 'What\u2019s off? What should it say?', rows: 3, value: old?.note ?? '' })
+  const area = el('textarea', { placeholder: 'What\u2019s off? What should it say?', rows: 3, defaultValue: old?.note ?? '' })
   const save = () => {
     const note = area.value.trim()
     if (!note) return area.focus()
     if (old) keep(comments().map(c => (c.id === old.id ? { ...c, note } : c)))
-    else keep([...comments(), { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), path: here, raw: pick?.raw ?? '', at: pick?.at ?? 0, section: pick?.section ?? '', note }])
+    else keep([...comments(), { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), path: here, raw: pick?.raw ?? '', at: pick?.at ?? 0, near: pick?.near ?? '', section: pick?.section ?? '', note }])
     closeWriter()
     getSelection().removeAllRanges()
   }
@@ -107,7 +120,7 @@ function write(pick, old) {
   place(writer, pick?.box ?? { left: innerWidth, top: innerHeight, bottom: innerHeight })
   area.onkeydown = e => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save() }
-    if (e.key === 'Escape') { e.stopPropagation(); closeWriter() }
+    if (e.key === 'Escape') { e.stopPropagation(); if (!isWriting()) closeWriter() }
   }
   area.focus({ preventScroll: true })
 }
@@ -136,7 +149,8 @@ const short = (s, n) => (s.length > n ? s.slice(0, n).trimEnd() + '\u2026' : s)
 function message(list) {
   const pages = Map.groupBy(list, c => c.path)
   const parts = [...pages].map(([path, some]) => `${path}\n\n` + some.map((c, i) => {
-    const on = c.raw ? `On "${oneLine(c.raw)}"${c.section ? ` (under "${oneLine(c.section)}")` : ''}:` : 'On the whole page:'
+    const where = [c.near && `in "${oneLine(c.near)}"`, c.section && `under "${oneLine(c.section)}"`].filter(Boolean).join(', ')
+    const on = c.raw ? `On "${oneLine(c.raw)}"${where && ` (${where})`}:` : 'On the whole page:'
     return `${i + 1}. ${on}\n   ${c.note.replace(/\n/g, '\n   ')}`
   }).join('\n\n'))
   return `My comments from the page reader. Please go through them and fix what needs fixing.\n\n${parts.join('\n\n')}\n`
@@ -156,9 +170,9 @@ async function copy(text) {
   }
 }
 const tray = el('aside', { id: 'tray' })
-let isOpen = false, copied = false
+let isOpen = false
 function drawTray() {
-  const list = comments()
+  const list = comments(), text = message(list), copied = saved('copied') === text
   const count = `${list.length} comment${list.length === 1 ? '' : 's'}`
   const buttons = []
   if (list.length) {
@@ -166,13 +180,14 @@ function drawTray() {
     buttons.push(el('button', {
       className: 'main', textContent: copied ? 'Copied. Paste it to Claude' : 'Copy for Claude',
       onclick: async () => {
-        copied = await copy(message(comments()))
-        if (!copied) { isOpen = true; tray.append(el('textarea', { className: 'all', value: message(comments()), rows: 8 })); return }
+        if (!(await copy(text))) return tray.append(el('textarea', { className: 'all', value: text, rows: 8 }))
+        saved('copied', text)
         drawTray()
       },
     }))
-    if (copied) buttons.push(el('button', { textContent: 'Clear', title: 'Remove these comments', onclick: () => { isOpen = false; keep([]) } }))
+    if (copied) buttons.push(el('button', { textContent: 'Clear', title: 'Remove these comments', onclick: () => { isOpen = false; keep([], list) } }))
   }
+  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => keep([...undo, ...comments()].sort((a, b) => (a.id < b.id ? -1 : 1))) }))
   if (here) buttons.push(el('button', { textContent: list.length ? '+' : 'Comment on this page', title: 'Comment on the whole page', onclick: () => write(null) }))
   const map = here ? textMap() : null
   const rows = !isOpen ? [] : list.map(c => {
@@ -190,7 +205,7 @@ function drawTray() {
       ...(gone ? [el('span', { className: 'path', textContent: 'These words are no longer on the page.' })] : []),
       el('div', { className: 'note', textContent: c.note }),
       el('button', { textContent: 'Edit', onclick: () => write(null, c) }),
-      el('button', { textContent: 'Delete', onclick: () => { keep(comments().filter(x => x.id !== c.id)) } }))
+      el('button', { textContent: 'Delete', onclick: () => keep(comments().filter(x => x.id !== c.id), [c]) }))
   })
   tray.replaceChildren(...(rows.length ? [el('ul', {}, ...rows)] : []), el('div', {}, ...buttons))
 }

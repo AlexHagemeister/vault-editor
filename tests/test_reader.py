@@ -1,11 +1,13 @@
 """Run: python3 tests/test_reader.py"""
-import http.client, json, os, pathlib, subprocess, sys, tempfile, time, unittest
+import http.client, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import reader
+import pages, reader, vault
 
-PORT = 8797
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    PORT = s.getsockname()[1]
 
 
 def write(root, files):
@@ -24,7 +26,9 @@ class Pages(unittest.TestCase):
             'a.md': '', 'home/house.md': '---\ntitle: "My house"\n---\nRent.^[ [[lease|Lease, 2026]].]\n', 'papers/lease.md': 'x',
             'img/pic.png': 'x', '.env': 'KEY=1', '.git/x.md': 'x', '.private/p.md': 'private', '.claude/skills/s/SKILL.md': 'x',
             'keys.json': '{}', 'app.py': 'x', 'node_modules/m/README.md': 'x', 'logs/old.md': 'red door', 'home/README.md': 'x', 'README.md': 'x'})
-        self.f = reader.Folder('n', self.root)
+        self.f = vault.Folder('n', self.root)
+        home, vault.HOME = vault.HOME, self.root + '-state'
+        self.addCleanup(lambda: (shutil.rmtree(vault.HOME, ignore_errors=True), setattr(vault, 'HOME', home)))
 
     def body(self, text):
         pathlib.Path(self.root, 'a.md').write_text(text)
@@ -33,7 +37,7 @@ class Pages(unittest.TestCase):
     def test_links(self):
         for text in ('See [[house|h]].', '| a |\n|---|\n| [[house\\|h]] |', '| a |\n|---|\n| [[house|h]] |', '[h](home/house.md)', '[[home/house|h]]', '- [[house|h]]: more'):
             self.assertIn('href="/n/home/house.md">h</a>', self.body(text), text)
-        self.assertIn('href="/n/home/house.md#the-roof">h</a>', self.body('[[house#The roof|h]]'))
+        self.assertIn('href="/n/home/house.md#h-the-roof">h</a>', self.body('[[house#The roof|h]]'))
         self.assertIn('class="dead"', self.body('[[nothing]]'))
         self.assertIn('class="dead"', self.body('[[other/house]]'))
         self.assertIn('class="dead"', self.body('[k](keys.json)'))
@@ -44,11 +48,46 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.f.resolve('README.md', 'home/house.md'), 'home/README.md')
         self.assertEqual(self.f.resolve('README', 'papers/lease.md'), 'README.md')
 
+    def test_links_as_in_obsidian(self):
+        write(self.root, {'x/note.md': '', 'y/z/note.md': '', 'y/page.md': '[[note]] [[NOTE]]', 'Caf\u0065\u0301.md': ''})
+        self.assertEqual(self.f.resolve('note', 'y/page.md'), 'y/z/note.md')
+        self.assertEqual(self.f.resolve('note', 'a.md'), 'x/note.md')
+        self.assertEqual(self.f.resolve('HOME/House', 'a.md'), 'home/house.md')
+        # A [[name]] at the top wins over one beside the page. A path starts beside it.
+        self.assertEqual(self.f.resolve('README', 'home/house.md', True), 'README.md')
+        self.assertEqual(self.f.resolve('README.md', 'home/house.md'), 'home/README.md')
+        self.assertIn('alt="Tom &amp; Ann"', self.body('![Tom & Ann](img/pic.png)'))
+        self.assertEqual(vault.alike(self.f.resolve('Caf\u00e9', 'a.md')), 'caf\u00e9.md')
+        self.assertIn('href="#h-the-roof"', self.body('[[#The Roof]]'))
+        self.assertIn('house.md#h-b"', self.body('[[house#A#B]]'))
+        self.assertIn('?a=1&amp;copy=2&amp;region=us"', self.body('https://e.org/?a=1&copy=2&region=us.'))
+        self.assertIn('width=300', self.body('![[pic.png|300]]'))
+        self.assertIn('<code>[[house]]</code>', self.body('    [[house]]\n'))
+
+    def test_links_from_chat(self):
+        ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
+        for t, at in (('phome/house.md', ''), ('phouse.md:12', 'home'), ('p../home/house.md', 'papers'), ('phome/house.md', 'papers'),
+                      (f'p{self.root}/home/house.md', ''), ('whouse', ''), ('whome/house', 'papers')):
+            self.assertEqual(ask(t, at), '/n/home/house.md', t)
+        self.assertEqual(ask('whouse#The roof'), '/n/home/house.md#h-the-roof')
+        self.assertEqual(ask('phome/house.md#the-roof'), '/n/home/house.md#h-the-roof')
+        self.assertEqual(ask('wREADME', 'home'), '/n/README.md')
+        if os.path.exists(self.root + '/HOME'):  # a disk where capitals don't matter
+            self.assertEqual(ask('pHOME/House.md'), '/n/home/house.md')
+        for t in ('phouse.md', 'p../../etc/x.md', 'p.private/p.md', 'pimg/pic.png', 'wnothing', 'w', 'p'):
+            self.assertIsNone(ask(t), t)
+
+    def test_a_nasty_page_is_quick(self):
+        start = time.monotonic()
+        for text in ('[x](y "' + '\\!' * 40, '[' * 9000, '**x** ' * 4000, '^[' * 1500, '[[' * 5000, '[[a|' * 9000, 'https://a' + ')' * 9000, '<div>' * 4000):
+            self.body(text)
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_footnotes(self):
         title, _, body = self.f.render('home/house.md')
         self.assertEqual(title, 'My house')
         self.assertIn('Lease, 2026</a>', body.split('id="footnotes"')[1])
-        self.assertNotIn('footnote', self.f.peek('home/house.md'))
+        self.assertNotIn('footnote', pages.peek(self.f, 'home/house.md'))
         body = self.body('One.[^x] Two.^[See `a]b` and [w](https://e.org).]\n\n[^x]: Named.')
         self.assertIn('Named.', body)
         self.assertIn('<code>a]b</code>', body)
@@ -57,8 +96,20 @@ class Pages(unittest.TestCase):
     def test_a_page_cannot_run_or_load_anything(self):
         body = self.body('<script>x()</script><img src="https://e.org/t.png" alt="t" onerror="x()"><iframe src="https://e.org"></iframe>\n\n'
                          '<p onclick="x()" id="tray">p</p>\n\n<meta http-equiv="refresh" content="0;url=https://e.org">\n\n[j](javascript:x)\n\n![r](https://e.org/t.png)')
-        for bad in ('<script', '<img', '<iframe', '<meta', 'onclick', 'onerror', 'href="javascript', 'id="tray"'):
+        body += self.body('<div>\n<me<meta>ta http-equiv="refresh" content="0;url=https://e.org">\n<svg/onload=x()><a href="jav&#97;script:x()">a</a>\n<img src=x style="background:url(https://e.org)" onerror=x()>\n<scr<script>ipt>x()</scr</script>ipt>\n</div>\n\n<p style="position:fixed" class=pg>')
+        for bad in ('<script', '<img', '<iframe', '<meta', 'onclick', 'onerror', 'href="javascript', 'href="jav', 'id="tray"', '<svg', '<p style', 'class="pg"'):
             self.assertNotIn(bad, body, bad)
+
+    def test_html_that_is_fine_stays(self):
+        # Pythons differ on what this is, a comment or an error. The rest of the page still shows.
+        odd = self.body('<div><![foo bar</div>\n\nText')
+        self.assertIn('Text', odd)
+        self.assertNotIn('<![', odd)
+        self.assertIn('<details open="">', self.body('<details open><summary>More</summary>\n\nText\n\n</details>'))
+        self.assertIn('H<sub>2</sub>O &amp; <kbd>K</kbd>', self.body('H<sub>2</sub>O &amp; <kbd>K</kbd>'))
+        self.assertIn('href="/n/home/house.md">h</a>', self.body('<a href="home/house.md">h</a>'))
+        self.assertIn('put &lt;name&gt; here', self.body('put <name> here'))
+        self.assertIn('id="h-find"', self.body('## Find'))
 
     def test_finding(self):
         self.body('The [[house|home]] has a red door. See [the lease](papers/lease.md).')
@@ -68,10 +119,10 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.f.search('private') + self.f.search(' '), [])
         self.assertEqual([x['path'] for x in self.f.links_to('home/house.md')], ['a.md'])
         self.assertEqual([x['path'] for x in self.f.links_to('papers/lease.md')], ['a.md', 'home/house.md'])
-        self.assertIn('My house', self.f.home('n'))
+        self.assertIn('My house', pages.home(self.f, 'n'))
         self.body('# Own title\n\nText.')
-        self.assertEqual(self.f.peek('a.md').count('<h1'), 1)
-        self.assertEqual(self.f.peek('home/house.md').count('<h1'), 1)
+        self.assertEqual(pages.peek(self.f, 'a.md').count('<h1'), 1)
+        self.assertEqual(pages.peek(self.f, 'home/house.md').count('<h1'), 1)
 
     def test_what_is_never_shown(self):
         for p in ('.env', '.git/x.md', '.private/p.md', 'keys.json', 'app.py', '../etc/passwd', 'home/../.private/p.md', '/etc/hosts', 'node_modules/m/README.md'):
@@ -84,6 +135,86 @@ class Pages(unittest.TestCase):
             self.assertIsNone(self.f.at_path(p), p)
             self.assertNotIn(p, self.f.docs())
         self.assertIn('.claude/skills/s/SKILL.md', self.f.docs())
+
+    def refused(self, status, do, *args):
+        with self.assertRaises(vault.Refused) as no:
+            do(*args)
+        self.assertEqual(no.exception.status, status, no.exception)
+
+    def kept(self):
+        return sorted(pathlib.Path(vault.HOME, 'before/n/home/house.md').iterdir())
+
+    def test_saving(self):
+        path = pathlib.Path(self.root, 'home/house.md')
+        first = path.read_bytes()
+        os.chmod(path, 0o640)
+        inode = path.stat().st_ino
+        was = self.f.source('home/house.md')
+        now = self.f.save('home/house.md', 'Shorter. é\n', was['version'])
+        self.assertEqual(path.read_text('utf8'), 'Shorter. é\n')
+        self.assertEqual((path.stat().st_ino, path.stat().st_mode & 0o777), (inode, 0o640))
+        self.assertEqual([p.read_bytes() for p in self.kept()], [first])
+        self.assertEqual(self.f.source('home/house.md')['version'], now)
+        self.assertEqual([x['path'] for x in self.f.search('shorter')], ['home/house.md'])
+        # A second save from the page as first opened must not undo the one before it.
+        self.refused(409, self.f.save, 'home/house.md', 'Stale', was['version'])
+        path.write_text('Changed by something else')
+        self.refused(409, self.f.save, 'home/house.md', 'Stale', now)
+        self.assertEqual(path.read_text(), 'Changed by something else')
+        self.f.save('home/house.md', '', self.f.source('home/house.md')['version'])
+        self.assertEqual(path.read_bytes(), b'')
+        # Every text that was replaced is still there, the first one too.
+        self.assertEqual([p.read_bytes() for p in self.kept()], [first, b'Changed by something else'])
+        os.utime(self.kept()[0], (0, 0))
+        vault.forget_old()
+        self.assertEqual(len(self.kept()), 1)
+
+    def test_a_save_keeps_the_kind_of_line_ending(self):
+        path = pathlib.Path(self.root, 'a.md')
+        path.write_bytes(b'\xef\xbb\xbfone\r\ntwo\r\n')
+        opened = self.f.source('a.md')
+        self.assertEqual(self.f.save('a.md', opened['text'], opened['version']), opened['version'])
+        self.f.save('a.md', opened['text'] + 'three\n', opened['version'])
+        self.assertEqual(path.read_bytes(), b'\xef\xbb\xbfone\r\ntwo\r\nthree\r\n')
+        for odd in (b'one\r\ntwo\n', b'caf\xe9', b'one\rtwo', b'a\0b'):
+            path.write_bytes(odd)
+            self.refused(415, self.f.source, 'a.md')
+
+    def test_a_failed_save_puts_the_file_back(self):
+        opened, real = self.f.source('home/house.md'), vault.write
+        self.addCleanup(setattr, vault, 'write', real)
+        calls = []
+
+        def broken(path, data, mode):
+            calls.append(mode)
+            if calls == ['wb', 'r+b']:
+                real(path, data[:3], mode)
+                raise OSError(28, 'No space left on device')
+            real(path, data, mode)
+        vault.write = broken
+        self.refused(500, self.f.save, 'home/house.md', 'New text', opened['version'])
+        self.assertEqual(self.f.source('home/house.md')['text'], opened['text'])
+
+    def test_read_only(self):
+        write(self.root, {'.vault-editor.json': '{"readOnly": ["papers/", "README.md"]}'})
+        for p in ('papers/lease.md', 'README.md'):
+            self.refused(403, self.f.source, p)
+            self.refused(403, self.f.save, p, 'x', vault.version(b'x'))
+            self.assertNotIn('id=edit', pages.page(self.f, p, 'n'))
+        self.assertIn('id=edit', pages.page(self.f, 'home/README.md', 'n'))
+        self.assertIn('Read-only', pages.page(self.f, 'README.md', 'n'))
+        # The same page opened through a folder inside this one is still read-only.
+        self.refused(403, vault.Folder('p', self.root + '/papers').source, 'lease.md')
+        self.refused(403, self.f.source, 'img/pic.png')
+        # A mistake in the settings locks everything, never the other way round.
+        for bad in ('{', '[]', '{"readOnly": "papers"}', '{"readonly": ["papers"]}', '{"readOnly": ["papers/*"]}', '{"readOnly": ["paper"]}', '{"readOnly": [""]}'):
+            write(self.root, {'.vault-editor.json': bad})
+            self.refused(403, self.f.source, 'home/house.md')
+        os.symlink(self.root + '/papers', self.root + '/link')
+        write(self.root, {'.vault-editor.json': '{"readOnly": ["link", "HOME"]}'})
+        if os.path.exists(self.root + '/HOME'):  # a disk where capitals don't matter
+            self.refused(403, self.f.source, 'home/house.md')
+        self.refused(403, self.f.source, 'papers/lease.md')
 
 
 class Running(unittest.TestCase):
@@ -99,9 +230,17 @@ class Running(unittest.TestCase):
     def open(self, path):
         return subprocess.run([sys.executable, str(HERE / 'server/reader.py'), 'open', path], env=self.env, capture_output=True, text=True, timeout=20)
 
-    def get(self, path, host=f'localhost:{PORT}', method='GET'):
+    def post(self, path, data, **headers):
         c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
-        c.request(method, path, headers={'Host': host})
+        headers = {'Host': f'localhost:{PORT}', 'Origin': f'http://localhost:{PORT}', 'Content-Type': 'application/json',
+                   **{k.replace('_', '-'): v for k, v in headers.items()}}
+        c.request('POST', path, json.dumps(data), {k: v for k, v in headers.items() if v})
+        r = c.getresponse()
+        return r.status, r.read().decode()
+
+    def get(self, path, host=f'localhost:{PORT}', method='GET', headers={}):
+        c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
+        c.request(method, path, headers={'Host': host, **headers})
         r = c.getresponse()
         return r.status, r.read().decode(), r.headers
 
@@ -116,20 +255,85 @@ class Running(unittest.TestCase):
             except OSError:
                 pass
         one, two = (json.loads(self.open(f'{self.tmp}/{n}/notes').stdout) for n in ('one', 'two'))
-        self.assertEqual(one['name'], 'notes')
-        self.assertNotEqual(one['name'], two['name'])  # the same folder name in two places
+        self.assertTrue(one['url'].endswith('/notes/'))
+        self.assertNotEqual(one['url'], two['url'])  # the same folder name in two places
         self.assertEqual(json.loads(self.open(f'{self.tmp}/two/notes').stdout), two)
-        path = lambda f: '/' + f['name'] + '/'
+        path = lambda f: f['url'].split(str(PORT))[1]
         self.assertIn('first', self.get(path(one) + 'a.md')[1])
         status, text, headers = self.get(path(two) + 'a.md')
         self.assertIn('second', text)
         self.assertIn("default-src 'none'", headers['Content-Security-Policy'])
         self.assertEqual(self.get('/secret/s.md')[0], 404)
+        # A website can't learn what exists by asking. Someone following a link gets the page.
+        for there in ('a.md', 'nothing.md'):
+            self.assertEqual(self.get(path(one) + there, headers={'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'empty'})[0], 403)
+        self.assertEqual(self.get(path(one) + 'a.md', headers={'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'document'})[0], 200)
         self.assertEqual(self.get(path(one) + '..%2f..%2fsecret/s.md')[0], 404)
         self.assertEqual(self.get(path(one) + 'a.md', host='evil.example')[0], 403)
-        self.assertEqual(self.get(path(one) + 'a.md', method='POST')[0], 501)
-        self.assertNotEqual(self.open('/').returncode, 0)
-        self.assertNotEqual(self.open(os.path.expanduser('~')).returncode, 0)
+        # Saving works from the reader's own pages, and from nowhere else.
+        opened = json.loads(self.get(path(one) + '_source/a.md')[1])
+        new = {'text': 'saved', 'was': opened['version']}
+        file = pathlib.Path(self.tmp, 'one/notes/a.md')
+        save = path(one) + '_save/a.md'
+        for wrong in ({'Origin': 'https://evil.example'}, {'Origin': 'http://localhost:3000'}, {'Origin': 'null'}, {'Origin': None},
+                      {'Content_Type': 'text/plain'}, {'Host': 'evil.example', 'Origin': 'http://evil.example'}):
+            self.assertEqual(self.post(save, new, **wrong)[0], 403, wrong)
+        self.assertEqual(self.get(save, method='OPTIONS')[0], 501)
+        self.assertEqual(self.post('/secret/_save/s.md', new)[0], 404)
+        self.assertEqual(self.post(path(one) + '_save/..%2f..%2fsecret/s.md', new)[0], 404)
+        self.assertEqual(self.post(path(one) + '_save/new.md', new)[0], 404)
+        self.assertEqual(self.post(save, ['text'])[0], 400)
+        self.assertEqual(file.read_text(), 'first')
+        self.assertEqual(self.post(save, new)[0], 200)
+        self.assertEqual(file.read_text(), 'saved')
+        self.assertEqual(self.post(save, new)[0], 409)
+        self.assertEqual(json.loads(self.get(path(one) + '_find?at=&t=pa.md&t=wA&t=wb')[1]), [path(one) + 'a.md', path(one) + 'a.md', None])
+
+    def test_which_folder_opens(self):
+        home = self.tmp + '/home'
+        write(home, {'.git/x': '', 'notes/deep/a.md': 'x', 'work/.git/x': '', 'work/docs/a.md': 'x'})
+        self.env['HOME'] = home
+        self.addCleanup(self.stop)
+        for path, root, at in (('work/docs', 'work', 'docs'), ('work', 'work', ''), ('notes/deep', 'notes/deep', '')):
+            got = json.loads(self.open(f'{home}/{path}').stdout)
+            self.assertEqual((got['root'], got['at']), (f'{home}/{root}', at))
+        for path in ('/', home, self.tmp, home + '/nothing'):
+            self.assertEqual(self.open(path).returncode, reader.NOT_A_PROJECT, path)
+
+    def stop(self):
+        pathlib.Path(self.tmp, f'state/reader-{PORT}').write_text('another')
+        time.sleep(1.5)
+
+    def test_a_newer_copy_takes_over(self):
+        write(self.tmp, {'one/notes/a.md': 'x'})
+        old = shutil.copytree(HERE / 'server', self.tmp + '/old')
+        server = subprocess.Popen([sys.executable, old + '/reader.py', 'serve'], env=self.env)
+        self.addCleanup(server.wait)
+        time.sleep(0.5)
+        made = self.open(self.tmp + '/one/notes')
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertEqual(server.wait(5), 0)
+        now = self.get('/')[2]['Server']
+        self.assertIn(reader.Handler.server_version, now)
+        self.stop()
+
+    def test_the_port_is_taken(self):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(('127.0.0.1', PORT))
+            s.listen()
+            threading.Thread(target=self.hang_up, args=(s,), daemon=True).start()
+            made = self.open(self.tmp + '/one/notes')
+        self.assertNotEqual(made.returncode, 0)
+        self.assertIn('could not start', made.stderr)
+
+    @staticmethod
+    def hang_up(s):
+        while True:
+            try:
+                s.accept()[0].close()
+            except OSError:
+                return
 
 
 if __name__ == '__main__':

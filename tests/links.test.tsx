@@ -1,58 +1,74 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { buildIndex, chatLinks } from '../hooks/links.ts'
+import { cut, pointed } from '../hooks/links.ts'
 
-const PAGES = ['garden/tomatoes.md', 'garden/index.md', 'index.md', 'trips/Coast Walk (2024).md', 'README.md']
-const index = buildIndex(PAGES)
-const AT = 'http://localhost:8795/sample/'
-const at = { root: '/v', cwd: '/v', url: AT }
-const go = (s: string, cwd = '/v') => chatLinks(s, index, { ...at, cwd })
+const asks = (s: string) => cut(s).flatMap(p => (typeof p === 'string' ? [] : [p.ask]))
+const go = (s: string) => pointed(cut(s), ask => (ask.includes('gone') ? null : `<${ask}>`))
 
-test('links to pages go to the reader', () => {
-  expect(go('[t](garden/tomatoes.md)')).toBe(`[t](${AT}garden/tomatoes.md)`)
-  expect(go('[t](garden/tomatoes.md:12)')).toBe(`[t](${AT}garden/tomatoes.md)`)
-  expect(go('[t](/v/garden/tomatoes.md)')).toBe(`[t](${AT}garden/tomatoes.md)`)
-  expect(go('[c](trips/Coast%20Walk%20%282024%29.md)')).toBe(`[c](${AT}trips/Coast%20Walk%20%282024%29.md)`)
-  expect(go('[[tomatoes|them]] and [[index]] and [[garden/index]]'))
-    .toBe(`[them](${AT}garden/tomatoes.md) and [index](${AT}index.md) and [garden/index](${AT}garden/index.md)`)
+test('links that may name a page are found', () => {
+  expect(asks('[t](a/b.md) [t](/v/a.md:12) [c](a%20b.md#Top) [m](x.markdown)')).toEqual(['pa/b.md', 'p/v/a.md:12', 'pa%20b.md#Top', 'px.markdown'])
+  expect(asks('[`README.md`](README.md) [a](b.md "Title") [p](docs/pic_(1).md) [s](<a b.md>) [s](a b.md)'))
+    .toEqual(['pREADME.md', 'pb.md', 'pdocs/pic_(1).md', 'pa b.md', 'pa b.md'])
+  expect(asks('[[a]] [[b|words]] [[c#Part]] ![[d]] [[e|]] | [[f\\|x]] |')).toEqual(['wa', 'wb', 'wc#Part', 'wd', 'we', 'wf'])
 })
-test('a session started in a subfolder links from there, then from the root', () => {
-  expect(go('[t](tomatoes.md)', '/v/garden')).toBe(`[t](${AT}garden/tomatoes.md)`)
-  expect(go('[r](../README.md)', '/v/garden')).toBe(`[r](${AT}README.md)`)
-  expect(go('[t](garden/tomatoes.md)', '/v/garden')).toBe(`[t](${AT}garden/tomatoes.md)`)
-  expect(go('[o](../../README.md)', '/v/garden')).toBe(null)
+test('they keep their words', () => {
+  expect(go('See [`a`](a.md), [[b|these]], ![[c]] and [[d|]].')).toBe('See [`a`](<pa.md>), [these](<wb>), [c](<wc>) and [d](<wd>).')
+  expect(go('[x](gone.md) and [[a]]')).toBe('[x](gone.md) and [a](<wa>)')
 })
 test('everything else is left alone', () => {
-  for (const s of ['[w](https://x.y/index.md)', '[o](/other/index.md)', '[c](src/a.ts)', '[x](tomatoes.md)',
-    '`[[tomatoes]]`', '```\n[[tomatoes]]\n```', '[[no such page]]']) expect(go(s)).toBe(null)
+  for (const s of ['[w](https://x.y/index.md)', '[c](src/a.ts)', '![i](a.md)', '`[[a]]`', '``[[a]] ` [[b]]``', '```\n[[a]]\n```', '~~~\n[[a]]\n~~~',
+    '````\n```\n[[a]]\n```\n````', '- one\n\n  ```md\n  [[a]]\n  ```', '1. ```\n   [[a]]\n   ```', '```\nstill open [[a]]', '[[gone]]']) expect(go(s)).toBe(null)
+  expect(go('```x``` is code\n[[b]]')).toBe('```x``` is code\n[b](<wb>)')
+  expect(go('```\n[[a]]\n```\n[[b]]')).toBe('```\n[[a]]\n```\n[b](<wb>)')
 })
 
-for (const up of [true, false]) {
-  test(`a message is drawn with reader links only when the reader is up: ${up}`, async ($, on) => {
+const AT = 'http://localhost:8795/v/'
+type Ran = { ran: string[]; toasts: string[] }
+function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
+  const seen: Ran = { ran: [], toasts: [] }
+  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('http.fetch', (_: any, e: any) => {
+    if (!isUp) throw new Error('refused')
+    const text = e.url.includes('_find') ? JSON.stringify(new URL(e.url).searchParams.getAll('t').map(t => (t === 'pt.md' ? '/v/garden/t.md' : null))) : '{}'
+    return { value: { status: 200, ok: true, headers: {}, text } }
+  })
+  on('process.run', (_: any, e: any) => (seen.ran.push(e.argv.slice(2).join(' ')),
+    { value: { exitCode, stdout: JSON.stringify({ at: 'garden', url: AT }), stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('ui.toast', (_: any, e: any) => (seen.toasts.push(e.text), { value: undefined }))
+  on('ui.render', { component: 'AssistantMessage' }, ($: any, e: any) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.text}</Text>
+  })
+  return seen
+}
+
+for (const isUp of [true, false]) {
+  test(`a message is drawn with reader links only when the reader is up: ${isUp}`, async ($, on) => {
     mock.clock(on)
-    on('session.start', (_, e) => ({ cwd: e.cwd }))
-    on('fs.exists', (_, e) => ({ value: e.path === '/v/.git' }))
-    on('http.fetch', (_, e) => {
-      if (!up) throw new Error('refused')
-      return { value: { status: 200, ok: true, headers: {}, text: e.url.endsWith('_files') ? JSON.stringify(PAGES.map(p => [p, p])) : '{}' } } as never
-    })
-    const ran: string[] = []
-    on('process.run', (_, e) => (ran.push(e.argv.slice(2).join(' ')), { value: { exitCode: up ? 0 : 1, stdout: JSON.stringify({ url: AT }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-    on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
-      const { Text } = $.ui.resolve(e)
-      return <Text>{e.props.text}</Text>
-    })
+    const { ran } = world(on, { isUp, exitCode: isUp ? 0 : 1 })
     await $.session.start({ cwd: '/v/garden', surface: 'desktop', isInteractive: true })
-    const raw = 'See [them](tomatoes.md).'
+    const raw = 'See [them](t.md) and [this](new.md).'
     for (const surface of ['desktop', 'mobile'] as const) {
       const ui = await $.ui.mount({ plugin: 'vault-editor', component: 'AssistantMessage', requestId: 'm', surface, props: { text: raw, isFirstOfReply: true } } as never)
       let text: string | undefined
       // The first check runs on after the session starts, and a redraw is batched: give them a little real time.
       const end = Date.now() + 300
       while (Date.now() < end && (text === undefined || text === raw)) text = (await ui.find({ type: 'Text' }))?.text
-      expect(text).toBe(up && surface === 'desktop' ? `See [them](${AT}garden/tomatoes.md).` : raw)
+      expect(text).toBe(isUp && surface === 'desktop' ? `See [them](${AT}garden/t.md) and [this](new.md).` : raw)
       await ui.unmount()
     }
-    // The root is the project above the session's folder.
-    expect(ran).toEqual(['open /v'])
+    expect(ran).toEqual(['open /v/garden'])
+  })
+}
+
+for (const [exitCode, runs, notices] of [[1, 3, 1], [3, 1, 0]] as const) {
+  test(`it stops trying when the reader won't start: ${exitCode}`, async ($, on) => {
+    const clock = mock.clock(on)
+    const seen = world(on, { isUp: false, exitCode })
+    await $.session.start({ cwd: '/v', surface: 'desktop', isInteractive: true })
+    for (let i = 0; i < 6; i++) {
+      await clock.advance(60_000)
+    }
+    expect(seen.ran.length).toBe(runs)
+    expect(seen.toasts.length).toBe(notices)
   })
 }

@@ -1,14 +1,15 @@
 # Vault Editor
 
-Read, search and comment on your Obsidian vault, or any folder of markdown, right beside Claude.
+Read, edit and comment on your Obsidian vault, or any folder of markdown, right beside Claude.
 
 Claude Code shows a linked markdown file as raw text, with `[[links]]` and footnotes left as code. With this plugin, the pages Claude links to open as clean pages instead:
 
-- **Links that work.** `[[wikilinks]]`, `![[embeds]]`, footnotes, tables and task lists look the way they do in Obsidian. Hover over a link to see the start of its page.
-- **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\\, see what changed lately, and see which pages link to this one.
+- **Links that work.** `[[wikilinks]]`, `![[pictures]]`, footnotes, tables and task lists look the way they do in Obsidian. Hover over a link to see the start of its page.
+- **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, see what changed lately, and see which pages link to this one.
+- **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose.
 - **Comments.** Select some words, press C, and say what's off. "Copy for Claude" turns your comments from any number of pages into one message.
 
-It can't edit pages yet. That comes before the first public release.
+On Linux, use Ctrl for Cmd.
 
 ## Install
 
@@ -28,22 +29,32 @@ Start a session in your vault or project and ask Claude about something in it. L
 
 `http://localhost:8795` lists the folders you have opened. The `sample` folder here is a small made-up vault to try.
 
+### Keeping pages read-only
+
+Put a file named `.vault-editor.json` in a folder to say which folders and pages in it can't be edited in the reader. You can still comment on them.
+
+```json
+{ "readOnly": ["archive", "notes/contract.md"] }
+```
+
+A mistake in this file locks the whole folder, and the page says what to fix. It only affects this editor, not Claude or your other apps.
+
 ## What it runs
 
-- When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
+- When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
 - It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
-- It keeps a list of the folders you opened in `~/.claude/vault-editor/`. Comments stay in your browser until you clear them.
+- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. Comments and unsaved changes stay in your browser.
 
-## What it can see and send
+## What it can see, change and send
 
-- **It sends nothing anywhere.** The reader listens on this computer only, and pages don't load pictures from the web.
-- **It never writes your files.**
-- It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`.
-- Any program running on this computer can ask the reader for those pages while it is up.
+- **It sends nothing anywhere.** The reader listens on this computer only, and pages can't run scripts or load anything from the web.
+- **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
+- It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
+- Websites can't read or save your pages through it. **Other programs running on this computer can**, while the reader is up. If you share the computer with people you don't trust, don't use this.
 
 ## Problems
 
-If links still open as raw text, run `python3 server/reader.py open <your folder>` in the plugin's folder, which prints the folder's address, or `python3 server/reader.py serve` to see an error. Set `VAULT_EDITOR_PORT` to use another port.
+If links still open as raw text, run `python3 server/reader.py open <your folder>` in the plugin's folder. It prints the folder's address, or what went wrong. Use `python3 server/reader.py serve` to run the reader in the terminal and see its errors. Set `VAULT_EDITOR_PORT` to use another port.
 
 ## Working on it
 
