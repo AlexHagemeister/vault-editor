@@ -581,7 +581,8 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
         // A callout keeps its look. Which color a name has is for the reader to say, and kept for while it draws the next one.
         const name = /^>[ \t]*\[!([\w-]{1,40})/.exec(text.slice(from, from + 60))?.[1].toLowerCase(), kind = /^<\w+ class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1]
         if (kind) kinds.set(name, kind)
-        const item = whole(from, to, depth, isCallout ? 'callout' : 'blockquote', got, { look: isCallout && (kind || !got) ? inBox(from, to, depth, kinds.get(name)) : 'quote' })
+        // A box that begins a quote has more space around it, and that shows outside the quote.
+        const item = whole(from, to, depth, isCallout || /^<blockquote>\s*<(?:div|details|figure) /.test(got?.html) ? 'callout' : 'blockquote', got, { look: isCallout && (kind || !got) ? inBox(from, to, depth, kinds.get(name)) : 'quote' })
         for (const [a, b] of marks) item.on.push(faint.range(a, b))
         for (const p of kids) inline(p, p.from, p.to, item, null)
         return
