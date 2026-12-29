@@ -433,7 +433,7 @@ class Folder:
 
         def one(text, before, at):
             try:
-                return piece(draw, text, links, notes, before, known and myst.at_part(draw, page, known, text, at - bisect_left(wide, at)))
+                return piece(draw, text, links, notes, before, known and myst.at_part(known, at - bisect_left(wide, at)))
             except Exception:  # one part that can't be drawn stays as it is written, and the others show
                 return None
         return [one(*p) for p in some]

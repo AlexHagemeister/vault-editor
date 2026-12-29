@@ -393,6 +393,16 @@ Second.
             spot = len(before) * 2 + 2 + len(fig) + 2
             part, = self.f.pieces('a.md', {'pieces': [{'text': fig, 'before': 0, 'at': spot}], 'links': '', 'notes': [], 'page': f'{before}\n\n{fig}\n\n{fig}\n\n{fig}'})
             self.assertIn('Figure 2', part)
+        # The page is only gone through once, however many parts ask for a number. A figure between tabs is counted before those in them.
+        real, seen = myst.number, []
+        self.addCleanup(setattr, myst, 'number', real)
+        myst.number = lambda md, state: seen.append(len(state.src)) or real(md, state)
+        item, tabs = '- ' + fig.replace('\n', '\n  ') + '\n', '::::{tab-set}\n:::{tab-item} A\n```{figure} img/pic.png\nIn\n```\n:::\n```{figure} img/pic.png\nBetween\n```\n::::\n'
+        many = item * 30 + tabs + '\n```\n' + fig + '\n```\n' + item
+        spots = [len(item) * i for i in range(30)] + [len(item) * 30, len(many) - len(item)]
+        got = self.f.pieces('a.md', {'pieces': [{'text': many[i:i + len(item)] if i != len(item) * 30 else tabs, 'before': 0, 'at': i} for i in spots], 'links': '', 'notes': [], 'page': many})
+        self.assertEqual([re.findall(r'Figure (\d+)', p) for p in got], [[str(i + 1)] for i in range(30)] + [['31', '32'], ['33']])
+        self.assertLess(sum(seen), len(many) * 3)
         whole = self.body(page)
         for part in parts:
             self.assertIn(re.sub(' id="[^"]*"', '', part).strip(), re.sub(' id="[^"]*"', '', whole))

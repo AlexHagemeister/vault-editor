@@ -23,6 +23,9 @@ COMMENT = r'^ {0,3}%(?!%)[^\n]*(?:\n|$)'
 CUT = r'^ {0,3}\+\+\+(?:[ \t][^\n]*)?(?:\n|$)'
 SIGN = re.compile(r'^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}[ \t]*\{[^}\n]+\}|(?:`{3,}|~{3,})[ \t]*\{[^}`\n]+\}[^`\n]*$)|^[ \t>]*\([^\s()]{1,200}\)=[ \t]*$|\{(?:'
                   + ROLES.replace(' ', '|') + r')\}`+[^`]|\[\]\(#', re.M)
+# The start of a block, up to its }, for `survey` to write in where on the page it is, as this option.
+HEAD = re.compile(r'^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?::{3,}|`{3,}|~{3,})[ \t]*\{[^}\n]+(?=\})', re.M)
+AT = 'at-in-page'
 
 NOTES = 'note tip hint important attention caution warning danger error seealso'.split()
 TABLES = 'table list-table csv-table'.split()
@@ -145,8 +148,6 @@ def parse_directive(parser, m, state):
     if label:
         made = made if made['type'] in OURS else token('box', [made], look='group')
         made['attrs']['label'] = label
-    if not state.parent:
-        made['at'] = m.start()
     state.append_token(made)
     return after
 
@@ -199,7 +200,7 @@ def make_figure(b):
     caption = token('caption', words)
     kind = re.sub(r'[^\w -]', '', b.option('kind')).lower() or ('table' if is_table else 'figure')
     align = b.option('align')
-    return token('figure', [caption] + shown if is_table else shown + [caption], kind=kind, align=align if align in ('left', 'right') else 'left' if is_table and align != 'center' else '',
+    return token('figure', [caption] + shown if is_table else shown + [caption], kind=kind, at=b.option(AT), align=align if align in ('left', 'right') else 'left' if is_table and align != 'center' else '',
                  number='' if b.name == 'image' or b.option('enumerated', 'numbered').lower() in NO else b.option('enumerator') or None)
 
 
@@ -338,7 +339,7 @@ OURS = {'figure', 'callout', 'tabs', 'box'}  # the tokens that take a label
 def number(md, state):
     """Counts the figures and tables, and notes what each label is on: its id, what a reference to it says, its number and its title."""
     env, page = state.env, md.renderer
-    counts, starts = env.setdefault('counts', {}), env.setdefault('starts', {})
+    counts = env.setdefault('counts', {})
     page.labels, page.headings = env.setdefault('labels', {}), env.setdefault('headings', {})
 
     def plain(text):
@@ -353,8 +354,6 @@ def number(md, state):
             if kind == 'target':
                 waiting.append(t['raw'])
                 continue
-            if 'at' in t:
-                starts[t.pop('at')] = dict(counts)
             attrs = t.get('attrs') or {}
             names = waiting + ([attrs.pop('label')] if kind != 'heading' and 'label' in attrs else [])
             waiting, says, n, title = [], '', '', ''
@@ -363,6 +362,9 @@ def number(md, state):
                 own = slug(html.escape(says))
                 page.headings.setdefault(own, says)
             elif kind == 'figure':
+                at = attrs.pop('at', '')
+                if 'starts' in env and at.isdecimal():
+                    env['starts'][int(at)] = dict(counts)
                 says, n = count(attrs, around, names)
                 caption = next(c for c in t['children'] if c['type'] == 'caption')
                 title = plain(caption['children'][0].get('text', '')) if caption['children'] else ''
@@ -412,16 +414,16 @@ def number(md, state):
 def survey(draw, text):
     """What `draw` needs to know of a page to draw a part of it by itself."""
     env = {'myst': True, 'only_count': True, 'labels': {}, 'headings': {}, 'counts': {}, 'starts': {}}
-    draw(text, env)
+    # Where a figure is can't be seen from inside a list or a quote, so each is told, as an option.
+    draw(HEAD.sub(lambda m: f'{m[0]} {AT}={m.start()}', text), env)
     return env
 
 
-def at_part(draw, text, known, part, at):
-    """The same for the part of a page that begins at `at`: how many figures and tables come before it."""
-    counts = known['starts'].get(at)
-    if counts is None and re.search(r'\{(?:figure|' + '|'.join(TABLES) + ')', part):
-        counts = survey(draw, text[:at])['counts']
-    return {'myst': True, 'labels': known['labels'], 'headings': known['headings'], 'counts': dict(counts or {})}
+def at_part(known, at):
+    """The same for the part of a page that begins at `at`: how many figures and tables come before it.
+    `starts` has that for each of them, in the order they are counted."""
+    counts = next((counts for start, counts in known['starts'].items() if start >= at), {})
+    return {'myst': True, 'labels': known['labels'], 'headings': known['headings'], 'counts': dict(counts)}
 
 
 # ---- Within a line ----
@@ -508,7 +510,7 @@ class MystPage(Page):
             return f'<p>{self.link(html.escape(alt or found[0].split("/")[-1]), raw)}</p>\n'
         return f'<p>{self.image(html.escape(alt), raw, width=width)}</p>\n'
 
-    def figure(self, text, kind, align, number, id='', label=''):
+    def figure(self, text, kind, align, number, id='', label='', at=''):
         return f'<figure{named(id)} class="fig"{f" data-align={align}" if align else ""}>\n{text}</figure>\n'
 
     def caption(self, text, number=''):
