@@ -111,9 +111,19 @@ const MYST = {
     { name: 'MystStarts', endLeaf: (cx, line) => { const text = line.text.slice(line.pos); return [DIRECTIVE, TARGET, COMMENT, CUT].some(p => p.test(text)) } },
   ],
 }
+// CodeMirror's own rule for tables takes no spaces after the last | of the line under the heads.
+const [lezerTable] = CM.Table.parseBlock, trimmed = line => Object.create(line, { text: { value: line.text.trimEnd() } })
+const Table = { ...CM.Table, parseBlock: [{
+  ...lezerTable,
+  leaf(cx, leaf) {
+    const parser = lezerTable.leaf(cx, leaf), next = parser?.nextLine
+    return parser && Object.assign(parser, { nextLine: (cx, line, leaf) => next.call(parser, cx, trimmed(line), leaf) })
+  },
+  endLeaf: (cx, line, leaf) => lezerTable.endLeaf(Object.create(cx, { peekLine: { value: () => cx.peekLine().trimEnd() } }), line, leaf),
+}] }
 const [language, mystLanguage] = [[], [MYST]].map(more => {
   const data = CM.defineLanguageFacet()
-  const { Table, TaskList, Strikethrough, Autolink } = CM
+  const { TaskList, Strikethrough, Autolink } = CM
   return new CM.Language(data, CM.parser.configure([Table, TaskList, Strikethrough, Autolink, OBSIDIAN, ...more,
     { props: [CM.languageDataProp.add({ Document: data })] }]), [], 'markdown')
 })
@@ -532,6 +542,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
         const got = ask(inner(from, to), from)
         if (got && /class="embed"/.test(got.html)) return whole(from, to, depth, 'embed', got, { look: 'text', isBelow: true })
       }
+      if (isFirst && /^<[^]*>\s*$/.test(raw) && ask(inner(from, to), from)?.isEmpty) return vanish(from, to)  // <a name="here"></a>
       const definition = name === 'Paragraph' && DEFINITION.exec(text.slice(from, Math.min(to, from + 310)))
       if (!depth || isFirst) place(from, to, margins ?? gaps.p)
       else last = { line: Math.max(last.line, line(to).number), below: margins[1] }
@@ -618,7 +629,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     }
     done = Math.max(done, end)
     const got = ask(inner(from, end), from)
-    if (got && !got.html.trim()) {  // nothing of it shows on the page
+    if (got?.isEmpty) {  // nothing of it shows on the page
       const written = text.slice(from, end)
       // A comment that isn't closed yet takes in the rest of the text, and that must stay in sight.
       if (isFirst && written.lastIndexOf('<!--') <= written.lastIndexOf('-->')) return vanish(from, end)
@@ -783,7 +794,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     // Brackets around words with a link in them are no link.
     const a = only && only.childNodes.length === 1 && only.querySelector(':scope > a')
     drawn.set(key, {
-      key, html, inside: only?.tagName === 'P' ? only.innerHTML : html,
+      key, html, isEmpty: !t.content.textContent.trim() && !t.content.querySelector(':not(a, b, i, em, strong, span, p, div, center)'), inside: only?.tagName === 'P' ? only.innerHTML : html,
       link: a && { className: a.className, attributes: Object.fromEntries(['href', 'title', 'rel'].filter(n => a.hasAttribute(n)).map(n => [n, a.getAttribute(n)])) },
     })
   }
