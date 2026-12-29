@@ -98,7 +98,9 @@ document.addEventListener('keydown', e => {
   const a = over
   if (!a?.isConnected || !isEdited(a)) return
   clearTimeout(showTimer)  // Cmd and another key is a shortcut
-  if (/^(Meta|Control)$/.test(e.key) && isCmd(e)) showTimer = setTimeout(() => showCard(a), 300)
+  if (!/^(Meta|Control)$/.test(e.key) || !isCmd(e)) return
+  clearTimeout(hideTimer)
+  showTimer = setTimeout(() => showCard(a), 300)
 })
 document.addEventListener('keyup', e => { if (/^(Meta|Control)$/.test(e.key) && document.getElementById('editor')) hideCard() })
 
