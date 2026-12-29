@@ -7,9 +7,10 @@ Usage: reader.py open <folder>   Add the folder, start the reader if it is down,
 
 It writes a file only when you save it in the editor (Folder.save). It listens on
 this computer only and answers only requests addressed to localhost, so a web page
-can't reach it under another name, and it saves only for its own pages. It serves markdown, pictures and PDFs in the folders that were opened, and
-nothing in hidden folders except .claude. Pages can't run scripts: the content
-policy allows only the reader's own.
+can't reach it under another name, and it saves only for its own pages. It serves
+markdown, pictures and PDFs in the folders that were opened, and nothing in hidden
+folders except .claude. Pages can't run scripts: the content policy allows only the
+reader's own.
 
 It quits after IDLE seconds with no request. Open sessions check on it every
 minute, which keeps it up. When this file or render.py is edited it restarts.
@@ -277,9 +278,10 @@ class Folder:
         out = []
         for _, rel in sorted(hits)[:limit]:
             body = properties(read(self.full(rel)))[1]
-            low = body.lower()
+            text = plain(body)
+            low = text.lower()
             at = next((low.find(w) for w in [q] + words if w in low), 0)
-            out.append({'path': rel, 'title': docs[rel].title, 'text': plain(body[max(0, at - 90):at + 160])})
+            out.append({'path': rel, 'title': docs[rel].title, 'text': text[max(0, at - 90):at + 160].strip()})
         return out
 
     def links_to(self, rel):
@@ -293,8 +295,8 @@ class Folder:
                 out.append({'path': other, 'title': d.title})
         return sorted(out, key=lambda x: x['path'])
 
-    def peek(self, rel):
-        """The start of a page, for the card shown on hover."""
+    def peek(self, rel, at=''):
+        """The start of a page, or of the section with the id `at`, for the card shown on hover."""
         if rel.lower().endswith(IMAGES):
             return f'<img src="{self.url(rel)}">'
         if not is_page(rel):
@@ -302,8 +304,9 @@ class Folder:
         title, _, body = self.render(rel)
         body = body.split('<section id="footnotes"')[0]
         body = re.sub(r'<a[^>]*class="footnote-ref".*?</a>', '', body, flags=re.S)
-        body = re.sub(r' id="[^"]*"', '', body)
-        out, size = '' if re.match(r'\s*<h1\b', body) else f'<h1>{html.escape(title)}</h1>', 0
+        section = re.search(rf'<h[1-6] id="{re.escape(html.escape(at))}"', body) if at else None
+        body = re.sub(r' id="[^"]*"', '', body[section.start():] if section else body)
+        out, size = '' if section or re.match(r'\s*<h1\b', body) else f'<h1>{html.escape(title)}</h1>', 0
         for tag, rest in re.findall(r'<(p|ul|ol|h[1-4]|table|blockquote|pre)\b(.*?)</\1>', body, re.S):
             out += f'<{tag}{rest}</{tag}>'
             size += len(re.sub('<[^>]+>', '', rest))
@@ -317,7 +320,9 @@ class Folder:
         # Many files open with their own title.
         first = re.match(r'\s*<h1\b[^>]*>', body)
         head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
-        edit = '' if self.locked(rel) else ' <button id=edit title="Edit this page (Cmd+E)">Edit</button>'
+        why = self.locked(rel)
+        edit = (f' &middot; <span title="{html.escape(why)}">Read-only</span>' if why
+                else ' <button id=edit title="Edit this page (Cmd+E)">Edit</button>')
         return self.frame(title, rel, f'<div class=path>{html.escape(rel)}{edit}</div>{head}{shown}{body}', nonce)
 
     def home(self, nonce):
@@ -416,7 +421,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             name, _, rest = path.partition('/')
             here = folder(name)
             if not here:
-                return self.send_error(404, 'No such folder')
+                return self.missing('This folder isn\u2019t open here. Start a Claude Code session in it.', '/', nonce)
             if rest == '':
                 return self.answer(here.home(nonce), 'text/html', nonce)
             if rest == '_health':
@@ -434,9 +439,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             is_peek = rest.startswith('_peek/')
             rel = here.at_path(rest[6:] if is_peek else rest)
             if not rel:
-                return self.send_error(404, 'No such page')
+                return self.missing(f'There is no page or picture at {rest}.', f'/{U.quote(name)}/', nonce)
             if is_peek:
-                return self.answer(here.peek(rel), 'text/html', nonce)
+                return self.answer(here.peek(rel, U.parse_qs(asked.query).get('at', [''])[0]), 'text/html', nonce)
             if is_page(rel):
                 return self.answer(here.page(rel, nonce), 'text/html', nonce)
             with open(here.full(rel), 'rb') as f:
@@ -473,6 +478,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.json({'error': str(no)}, no.status)
         except (ValueError, OSError) as err:
             self.json({'error': f'Could not save: {err}'}, 500)
+
+    def missing(self, what, back, nonce):
+        self.answer(document('Not found', '', f'<h1>Not found</h1><p>{html.escape(what)}</p><p><a class=pg href="{back}">Back to the list</a></p>'),
+                    'text/html', nonce, 404)
 
     def json(self, data, status=200):
         self.answer(json.dumps(data), 'application/json', status=status)

@@ -77,7 +77,7 @@ class Page(mistune.HTMLRenderer):
             return f'<a class="other" title="{html.escape(url)}">{text}</a>'
         found = self.find(url)
         if not found:
-            return f'<a class="dead" title="No page found: {html.escape(url)}">{text}</a>'
+            return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
         frag = '#' + slug(unquote(url.split('#', 1)[1])) if '#' in url else ''
         return f'<a class="pg" title="{html.escape(rel)}" href="{to}{frag}">{text}</a>'
@@ -88,7 +88,7 @@ class Page(mistune.HTMLRenderer):
             # Loading it would tell its host that the page was opened.
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{alt or "picture on the web"}</a>'
         found = self.find(url)
-        return f'<img src="{found[1]}" alt="{alt}">' if found else f'<a class="dead" title="No picture found: {html.escape(url)}">{alt or html.escape(url)}</a>'
+        return f'<img src="{found[1]}" alt="{alt}">' if found else f'<a class="dead" title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
 
     def heading(self, text, level, **attrs):
         name = slug(text) or 'section'

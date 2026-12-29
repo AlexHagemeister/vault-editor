@@ -1,8 +1,9 @@
-:root { --bg: #fff; --side: #f6f6f6; --card: #fff; --text: #222; --soft: #666; --faint: #999; --line: #ddd; --link: #7a4fd0; --on: #7a4fd022; --code: #f4f4f4; }
+:root { --bg: #fff; --side: #f6f6f6; --card: #fff; --text: #222; --soft: #666; --faint: #707070; --line: #ddd; --link: #7a4fd0; --on: #7a4fd022; --code: #f4f4f4; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #1e1e1e; --side: #181818; --card: #262626; --text: #dadada; --soft: #aaa; --faint: #888; --line: #444; --link: #a88bfa; --on: #a88bfa2b; --code: #2b2b2b; }
 }
 * { box-sizing: border-box; }
+html { scroll-padding-top: 3rem; }
 body { font: 17px/1.65 -apple-system, system-ui, sans-serif; margin: 0; color: var(--text); background: var(--bg); }
 main { max-width: 47rem; margin: 2rem auto; padding: 0 1.5rem; overflow-wrap: break-word; }
 main table { display: block; overflow-x: auto; }
@@ -94,6 +95,7 @@ li:has(> input[type=checkbox]) { list-style: none; margin-left: -1.3em; }
 #editor .note { font-size: .85em; }
 #editor .note:empty { display: none; }
 #editor .note button { margin: 0 .3em .2em 0; }
+#editor textarea.theirs { flex: .7; background: var(--code); }
 #editor textarea { flex: 1; width: 100%; resize: none; font: 14px/1.6 ui-monospace, Menlo, Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; tab-size: 4; }
 .editing main { padding-bottom: 0; margin-bottom: 0; }
 .editing #tray, .editing #hint { display: none; }

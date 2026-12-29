@@ -49,7 +49,7 @@ async function showCard(a) {
     note.querySelectorAll('.footnote-back').forEach(x => x.remove())
     inside = note.innerHTML
   } else {
-    const url = base + '/_peek' + a.pathname.slice(base.length)
+    const url = base + '/_peek' + a.pathname.slice(base.length) + (a.hash && '?at=' + a.hash.slice(1))
     if (!(url in seen)) {
       const r = await fetch(url)
       if (!r.ok) return
@@ -114,7 +114,8 @@ async function fillSide() {
       into.append(d)
     }
     for (const path of folder.files.sort(order)) {
-      into.append(el('a', { href: urlOf(path), textContent: path.split('/').pop().replace(/\.(md|markdown)$/i, ''), title: path, className: path === here ? 'here' : '' }))
+      const unsaved = saved('draft ' + path) ? ' \u2022' : ''
+      into.append(el('a', { href: urlOf(path), textContent: path.split('/').pop().replace(/\.(md|markdown)$/i, '') + unsaved, title: path + (unsaved && ' (unsaved changes)'), className: path === here ? 'here' : '' }))
     }
   }
   fill(side, root, '')
@@ -132,12 +133,17 @@ document.body.append(side, el('div', { id: 'bar' },
   el('a', { textContent: 'Recent', title: 'Recently changed pages', href: base + '/' })))
 // In a narrow pane the sidebar covers the page, so it never opens by itself there.
 if (wide() && (saved('side') ?? true)) setSide(true, false)
+const tuck = () => { if (!wide()) setSide(false, false) }
+addEventListener('resize', tuck)
+document.addEventListener('mousedown', e => { if (!e.target.closest('#side, #bar')) tuck() })
 
 // ---- Finder: page names first, then pages with the words in them ----
-let finder
+let finder, cameFrom
 function closeFinder() {
-  finder?.remove()
+  if (!finder) return
+  finder.remove()
   finder = null
+  cameFrom?.focus({ preventScroll: true })
 }
 function marked(text, words) {
   if (!words.length) return [text]
@@ -171,6 +177,7 @@ function openFinder() {
   const out = el('ul')
   finder = el('div', { id: 'find', onmousedown: e => { if (e.target === finder) closeFinder() } }, el('div', {}, input, out))
   document.body.append(finder)
+  cameFrom = document.activeElement
   input.focus()
   let on = 0, asked = 0, timer
   const rows = () => [...out.querySelectorAll('a')]
@@ -219,7 +226,7 @@ function openFinder() {
 document.querySelectorAll('button.find').forEach(b => { b.onclick = openFinder })
 document.addEventListener('keydown', e => {
   const cmd = e.metaKey || e.ctrlKey, typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName)
-  if (e.key === 'Escape') { hideCard(); closeFinder() }
+  if (e.key === 'Escape') { if (!finder) tuck(); hideCard(); closeFinder() }
   else if ((cmd && (e.key === 'o' || e.key === 'k')) || (e.key === '/' && !typing)) { e.preventDefault(); openFinder() }
   else if (cmd && e.key === '\\') { e.preventDefault(); setSide(!document.body.classList.contains('side')) }
 })
