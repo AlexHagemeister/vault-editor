@@ -520,11 +520,12 @@ function readPage(state, { gaps, drawn, above }) {
   return { items, always, wanted, tree: CM.syntaxTree(state) }
 }
 
-// ---- Keys ----
+// ---- Keys. While a save is under way the box is locked, and none of these may change it ----
 const MARKER = /^((?:[ \t]*>[ \t]?)*[ \t]*)(?:([-*+])|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/
 const isCode = (state, pos) => { for (let n = CM.syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) if (/Code/.test(n.name)) return true }
 /** Enter goes on with a list or a quote, and ends it on an empty item. */
 function onEnter({ state, dispatch }) {
+  if (state.readOnly) return true
   const { from, to } = state.selection.main, line = state.doc.lineAt(from), m = MARKER.exec(line.text) ?? /^([ \t]*(?:>[ \t]?)+)/.exec(line.text)
   const inCode = isCode(state, from), isIn = m && from >= line.from + m[0].length && !inCode
   const done = spec => { dispatch(state.update({ ...spec, scrollIntoView: true, userEvent: 'input' })); return true }
@@ -541,18 +542,47 @@ function onEnter({ state, dispatch }) {
 }
 /** Backspace right after a list's marker takes the whole marker. Anywhere else it takes one letter. */
 function onBackspace(view) {
+  if (view.state.readOnly) return true
   const { main } = view.state.selection, line = view.state.doc.lineAt(main.head), m = MARKER.exec(line.text)
   if (!main.empty || !m || main.head !== line.from + m[0].length || isCode(view.state, main.head)) return CM.deleteCharBackwardStrict(view)
   view.dispatch({ changes: { from: line.from + m[1].length, to: main.head }, userEvent: 'delete.backward' })
   return true
 }
+/** Changes the start of each selected line, after the quote marks that the line with the cursor has too. `change` says how. */
+function eachStart({ state, dispatch }, change) {
+  const { main } = state.selection, marks = quoteOf(state.doc.lineAt(main.head).text).split('>').length - 1, changes = []
+  const quote = new RegExp(`^(?:[ \\t]*>[ \\t]?){0,${marks}}`)
+  for (let at = main.from; at <= main.to;) {
+    const line = state.doc.lineAt(at), start = line.from + quote.exec(line.text)[0].length
+    if (main.empty || main.to > line.from) changes.push(change(start, state.sliceDoc(start, line.to)))
+    at = line.to + 1
+  }
+  const set = state.changes(changes)
+  dispatch(state.update({ changes: set, selection: { anchor: set.mapPos(main.anchor, 1), head: set.mapPos(main.head, 1) }, scrollIntoView: true, userEvent: 'input.indent' }))
+  return true
+}
+const quoteOf = text => /^(?:[ \t]*>[ \t]?)*/.exec(text)[0]
 /** Tab moves an item of a list in, and is a tab anywhere else. */
-const onTab = view => (MARKER.test(view.state.doc.lineAt(view.state.selection.main.head).text) && !isCode(view.state, view.state.selection.main.head) ? CM.indentMore : CM.insertTab)(view)
-const onShiftTab = view => /^\s+/.test(view.state.doc.lineAt(view.state.selection.main.head).text) && CM.indentLess(view)
-/** Puts `mark` around what is selected, or takes it away. */
+function onTab(view) {
+  const { state } = view, { head } = state.selection.main, { text } = state.doc.lineAt(head)
+  if (state.readOnly) return true
+  if (!MARKER.test(text) || isCode(state, head)) return CM.insertTab(view)
+  return quoteOf(text) ? eachStart(view, from => ({ from, insert: state.facet(CM.indentUnit) })) : CM.indentMore(view)
+}
+function onShiftTab(view) {
+  const { state } = view, { text } = state.doc.lineAt(state.selection.main.head), quote = quoteOf(text)
+  if (state.readOnly) return true
+  const indent = new RegExp(`^(?:\\t| {1,${state.facet(CM.indentUnit).replace('\t', '    ').length}})`)
+  if (quote && indent.test(text.slice(quote.length))) return eachStart(view, (from, rest) => ({ from, to: from + (indent.exec(rest)?.[0].length ?? 0) }))
+  return /^\s+/.test(text) && CM.indentLess(view)
+}
+/** Puts `mark`, * or **, around what is selected, or takes it away. */
 const around = mark => ({ state, dispatch }) => {
+  if (state.readOnly) return true
   const { from, to } = state.selection.main, n = mark.length
-  const has = state.sliceDoc(Math.max(0, from - n), from) === mark && state.sliceDoc(to, to + n) === mark
+  // One star on each side is italic, two are bold, and three are both.
+  const stars = Math.min(/\**$/.exec(state.sliceDoc(Math.max(0, from - 9), from))[0].length, /^\**/.exec(state.sliceDoc(to, to + 9))[0].length)
+  const has = n === 1 ? stars % 2 === 1 : stars >= 2
   dispatch(state.update({
     changes: has ? [{ from: from - n, to: from }, { from: to, to: to + n }] : [{ from, insert: mark }, { from: to, insert: mark }],
     selection: { anchor: from + (has ? -n : n), head: to + (has ? -n : n) }, userEvent: 'input',
@@ -574,8 +604,10 @@ async function offerPages(cx) {
     return {
       label: title, detail: path,
       apply(view, _, from, to) {
-        const isClosed = view.state.sliceDoc(to, to + 2) === ']]'
-        view.dispatch({ changes: { from, to, insert: name + (isClosed ? '' : ']]') }, selection: { anchor: from + name.length + 2 }, userEvent: 'input.complete' })
+        if (view.state.readOnly) return
+        // The rest of a link that was there before: ]], or a heading or other words and then ]].
+        const rest = /^(?:(?:\\?\||#)(?:(?!\[\[|\]\]).)*)?\]\]/.exec(view.state.sliceDoc(to, view.state.doc.lineAt(to).to))?.[0]
+        view.dispatch({ changes: { from, to, insert: name + (rest ? '' : ']]') }, selection: { anchor: from + name.length + (rest ?? ']]').length }, userEvent: 'input.complete' })
       },
     }
   })
@@ -681,7 +713,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       CM.autocompletion({ override: [offerPages], icons: false }),
       EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', autocapitalize: 'on', 'aria-label': 'The page\u2019s text' }),
       CM.keymap.of([
-        { key: 'Enter', run: onEnter }, { key: 'Backspace', run: onBackspace }, { key: 'Tab', run: onTab }, { key: 'Shift-Tab', run: onShiftTab },
+        { key: 'Enter', run: onEnter, shift: onEnter }, { key: 'Backspace', run: onBackspace }, { key: 'Tab', run: onTab }, { key: 'Shift-Tab', run: onShiftTab },
         { key: 'ArrowDown', run: into(true) }, { key: 'ArrowUp', run: into(false) },
         { key: 'Mod-b', run: around('**') }, { key: 'Mod-i', run: around('*') },
         ...CM.searchKeymap.filter(k => /^(Mod-f|Mod-g|F3|Escape)$/.test(k.key)), ...CM.historyKeymap, ...CM.defaultKeymap.filter(k => k.key !== 'Mod-Alt-\\'),  // which would change the indent of what is selected
@@ -757,7 +789,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       return
     }
     const piece = isPiece(e)
-    if (!piece || e.target.closest('summary') || !getSelection().isCollapsed) return
+    if (!piece || !getSelection().isCollapsed) return
+    if (e.target.closest('summary')) return view.focus()  // it folds, and typing goes on
     enter(piece, e)
   }, true)
   // What opens, closes or loads in a piece changes its height. A box stays the way the person left it.

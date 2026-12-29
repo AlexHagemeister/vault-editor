@@ -138,7 +138,8 @@ async function keepUp() {
   if (news.className === 'gone') { news.className = ''; drawNews() }
   if (now === stamp) return
   if (editing) {
-    await editing.look?.()
+    if (!editing.look) return  // it is still opening, and looks at this change the next time
+    await editing.look()
     stamp = now
     return
   }

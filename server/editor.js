@@ -163,14 +163,18 @@ async function startEditing() {
   function leave() {
     if (busy) return
     if (!isChanged()) return throwAway()
-    mention('You have unsaved changes. ', button('Save and close', async () => { if (await put()) done() }), button('Throw them away', throwAway), button('Keep editing', () => { say(''); area.focus() }))
+    mention('You have unsaved changes. ', button('Save and close', async () => { await put(); if (!isChanged()) done() }), button('Throw them away', throwAway), button('Keep editing', () => { say(''); area.focus() }))
   }
   function warn(e) {
     if (isChanged()) e.preventDefault()
   }
+  const unlock = () => {
+    busy = save.disabled = area.readOnly = false
+    area.focus()  // the button that was pressed has lost it
+  }
   async function put() {
     if (busy) return
-    if (!isChanged()) return mention('Nothing to save.')
+    if (!isChanged()) { area.focus(); return mention('Nothing to save.') }
     busy = save.disabled = area.readOnly = true
     say('Saving\u2026')
     try {
@@ -180,13 +184,12 @@ async function startEditing() {
       })
       file = sent
       version = now.version
-      busy = save.disabled = area.readOnly = false
-      forget()
+      unlock()
+      keepDraft()
       theirs.remove()
       mention('Saved.')
-      return true
     } catch (err) {
-      busy = save.disabled = area.readOnly = false
+      unlock()
       if (err.status === 409) clash()
       else say(`Not saved. ${err.message} Your text is still here. `, copyMine())
     }
