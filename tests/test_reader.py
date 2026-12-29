@@ -101,7 +101,10 @@ class Pages(unittest.TestCase):
             self.assertNotIn(bad, body, bad)
 
     def test_html_that_is_fine_stays(self):
-        self.assertIn('&lt;![foo bar', self.body('<div><![foo bar</div>\n\nText'))
+        # Pythons differ on what this is, a comment or an error. The rest of the page still shows.
+        odd = self.body('<div><![foo bar</div>\n\nText')
+        self.assertIn('Text', odd)
+        self.assertNotIn('<![', odd)
         self.assertIn('<details open="">', self.body('<details open><summary>More</summary>\n\nText\n\n</details>'))
         self.assertIn('H<sub>2</sub>O &amp; <kbd>K</kbd>', self.body('H<sub>2</sub>O &amp; <kbd>K</kbd>'))
         self.assertIn('href="/n/home/house.md">h</a>', self.body('<a href="home/house.md">h</a>'))
