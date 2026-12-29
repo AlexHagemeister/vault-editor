@@ -2,7 +2,7 @@
 
 Only markdown, pictures and PDFs count, and nothing in hidden folders except .claude.
 """
-import hashlib, json, os, re, threading, time, unicodedata
+import hashlib, json, os, re, subprocess, sys, threading, time, unicodedata
 import urllib.parse as U
 
 from render import IMAGES, anchor, excerpt, to_html
@@ -269,6 +269,27 @@ class Folder:
                 break
             at = os.path.dirname(at)
         return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
+
+    def stamp(self, rel):
+        """Changes when the file does."""
+        s = os.stat(self.full(rel))
+        return f'{s.st_mtime_ns}-{s.st_size}'
+
+    def app(self, rel):
+        """Which app `opens` a page in: Obsidian for a page of an Obsidian vault, or else whatever the computer uses."""
+        is_hidden = any(p.startswith('.') for p in rel.split('/'))  # Obsidian doesn't list these
+        return 'Obsidian' if os.path.isdir(self.full('.obsidian')) and not is_hidden else ''
+
+    def opens(self, rel):
+        """Open a page outside the reader."""
+        what = 'obsidian://open?path=' + U.quote(self.full(rel), safe='') if self.app(rel) else self.full(rel)
+        try:
+            done = subprocess.run(['open' if sys.platform == 'darwin' else 'xdg-open', what], timeout=10,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            done = False
+        if not done:
+            raise Refused(500, 'No app opened this file.')
 
     def source(self, rel):
         """A page's text for the editor, and the version it is."""

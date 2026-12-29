@@ -106,6 +106,11 @@ class Pages(unittest.TestCase):
         self.assertIn('house.md#b-here"', self.body('[[house#^here]]'))
         self.assertIn('100% of 50%', self.body('100% of 50%'))
 
+    def test_properties(self):
+        self.assertIn('<tr><th>tags</th><td>a<br>b &lt;c&gt;</td></tr><tr><th>empty</th><td></td></tr>', pages.table_of('tags:\n  - a\n  - "b <c>"\nempty:'))
+        self.assertIn('<td>a<br>b</td>', pages.table_of('tags: [a, b]'))
+        self.assertIn('<pre>a:\n  b: c</pre>', pages.table_of('a:\n  b: c'))
+
     def test_links_from_chat(self):
         ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
         for t, at in (('phome/house.md', ''), ('phouse.md:12', 'home'), ('p../home/house.md', 'papers'), ('phome/house.md', 'papers'),
@@ -268,6 +273,10 @@ class Running(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = os.path.realpath(tmp.name)
         self.env = {**os.environ, 'VAULT_EDITOR_PORT': str(PORT), 'VAULT_EDITOR_HOME': self.tmp + '/state'}
+        for name in ('open', 'xdg-open'):
+            write(self.tmp, {'bin/' + name: f'#!/bin/sh\necho "$1" > "{self.tmp}/opened"\n'})
+            os.chmod(f'{self.tmp}/bin/{name}', 0o755)
+        self.env['PATH'] = f'{self.tmp}/bin:{self.env["PATH"]}'
         write(self.tmp, {'one/notes/a.md': 'first', 'two/notes/a.md': 'second', 'secret/s.md': 'x'})
 
     def open(self, path):
@@ -330,6 +339,16 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(save, new)[0], 200)
         self.assertEqual(file.read_text(), 'saved')
         self.assertEqual(self.post(save, new)[0], 409)
+        self.assertNotEqual(self.get(path(one) + '_stamp/a.md')[1], self.get(path(two) + '_stamp/a.md')[1])
+        self.assertEqual(json.loads(self.get(path(one) + '_stamp/gone.md')[1]), {'stamp': None})
+        # Opening a page in its app, with a stand-in for the app.
+        opened = pathlib.Path(self.tmp, 'opened')
+        open_it = path(one) + '_open/a.md'
+        self.assertEqual(self.post(open_it, {}, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_open/..%2f..%2fsecret/s.md', {})[0], 404)
+        self.assertFalse(opened.exists())
+        self.assertEqual(self.post(open_it, {})[0], 200)
+        self.assertEqual(opened.read_text().strip(), f'{self.tmp}/one/notes/a.md')
         self.assertEqual(json.loads(self.get(path(one) + '_find?at=&t=pa.md&t=wA&t=wb')[1]), [path(one) + 'a.md', path(one) + 'a.md', None])
 
     def test_which_folder_opens(self):

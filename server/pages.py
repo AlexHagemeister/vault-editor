@@ -23,16 +23,36 @@ def peek(vault, rel, at=''):
     return out
 
 
+def table_of(props):
+    """A page's properties as a table, or as they are written when they hold more than names, values and lists."""
+    rows = []
+    for line in props.splitlines():
+        name, item = re.match(r'([^\s:#-][^:]*):(?:\s+(.*))?$', line), re.match(r'\s*- (.*)$', line)
+        if name:
+            value = (name[2] or '').strip()
+            some = re.match(r'\[([^\[\]"\']*)\]$', value)  # [a, b]
+            rows.append([name[1], some[1].split(',') if some else [value] if value else []])
+        elif item and rows:
+            rows[-1][1].append(item[1])
+        elif line.strip():
+            return f'<pre>{html.escape(props)}</pre>'
+    clean = lambda v: html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', v.strip()))
+    return '<table class=props>' + ''.join(
+        f'<tr><th>{html.escape(name)}</th><td>{"<br>".join(map(clean, values))}</td></tr>' for name, values in rows) + '</table>'
+
+
 def page(vault, rel, nonce):
+    stamp = vault.stamp(rel)
     title, props, body = vault.render(rel)
-    shown = f'<details><summary>Properties</summary><pre>{html.escape(props)}</pre></details>' if props else ''
+    shown = f'<details><summary>Properties</summary>{table_of(props)}</details>' if props else ''
     # Many files open with their own title.
     first = re.match(r'\s*<h1\b[^>]*>', body)
     head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
     why = vault.locked(rel)
     edit = (f' &middot; <span title="{html.escape(why)}">Read-only</span>' if why
             else ' <button id=edit>Edit</button>')
-    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}{edit}</div>{head}{shown}{body}', nonce)
+    app = f' <button id=open>Open {"in Obsidian" if vault.app(rel) else "file"}</button>'
+    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}{edit}{app}</div>{head}{shown}{body}', nonce, stamp)
 
 
 def home(vault, nonce):
@@ -48,10 +68,11 @@ def home(vault, nonce):
     return frame(vault, os.path.basename(vault.root), '', f'<h1>{name}</h1><p><button class=find>Find a page</button></p>{start}{body}', nonce)
 
 
-def frame(vault, title, rel, main, nonce):
-    """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing."""
-    return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}"', main,
-                    ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor')))
+def frame(vault, title, rel, main, nonce, stamp=''):
+    """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing;
+    live.js, keeping up with the file."""
+    return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}" data-stamp="{stamp}"', main,
+                    ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live')))
 
 
 def document(title, attrs, main, end=''):
