@@ -21,7 +21,7 @@ import urllib.parse as U
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
-import pages  # noqa: E402
+import favor, pages  # noqa: E402
 from comments import Comments  # noqa: E402
 from vault import BIG, FORGET, HOME, SAVING, Folder, Refused, forget_old, is_page, read, write  # noqa: E402
 
@@ -32,7 +32,7 @@ CHARGE = os.path.join(HOME, f'reader-{PORT}')
 NOT_A_PROJECT = 3  # how `open` ends for a folder that will never open, so the hook stops asking
 SELF = os.path.abspath(__file__)
 # The reader's own files that a page may load. codemirror.js and typing.js are only asked for when someone edits.
-OWN = {'_' + n: n for n in ('style.css', 'reader.js', 'comments.js', 'editor.js', 'live.js', 'typing.js')}
+OWN = {'_' + n: n for n in ('style.css', 'reader.js', 'comments.js', 'editor.js', 'live.js', 'favor.js', 'typing.js')}
 OWN['_codemirror.js'] = 'codemirror/codemirror.js'
 OWN['_icons.svg'] = 'icons/icons.svg'
 
@@ -162,7 +162,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if is_peek:
                 return self.answer(pages.peek(here, rel, U.parse_qs(asked.query).get('at', [''])[0]), 'text/html', nonce)
             if is_page(rel):
-                return self.answer(pages.page(here, rel, nonce), 'text/html', nonce)
+                # live.js asks for a page too, to see what changed. That isn't someone opening it.
+                ask = favor.card() if self.headers.get('Sec-Fetch-Dest') in ('document', 'iframe') else ''
+                return self.answer(pages.page(here, rel, nonce, ask), 'text/html', nonce)
             with open(here.full(rel), 'rb') as f:
                 self.answer(f.read(), mimetypes.guess_type(rel)[0] or 'application/octet-stream')
         except (BrokenPipeError, ConnectionResetError):
@@ -175,7 +177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         """Save a page at /<folder>/_save/<path>, with {"text", "was"}, open one in its app at /<folder>/_open/<path>,
         draw parts of one for the editor at /<folder>/_draw/<path> (Folder.pieces says how; it changes nothing),
-        or change the comments at /<folder>/_comments (Comments.change says how)."""
+        change the comments at /<folder>/_comments (Comments.change says how), or answer the card at /<folder>/_favor (favor.answer)."""
         if not self.is_ours() or self.headers.get('Origin') != f'http://{self.headers.get("Host")}' \
                 or self.headers.get('Content-Type') != 'application/json':
             return self.send_error(403)
@@ -186,6 +188,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise Refused(413, 'This page is too big to save here.')
             name, _, rest = U.unquote(U.urlparse(self.path).path).lstrip('/').partition('/')
             here = folder(name)
+            if here and rest == '_favor':
+                asked = json.loads(sent)
+                favor.answer(asked.get('do') if isinstance(asked, dict) else None)
+                return self.json({})
             if here and rest == '_comments':
                 return self.json(here.comments.change(json.loads(sent)))
             rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/', '_draw/')) else None

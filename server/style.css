@@ -247,3 +247,17 @@ main { padding-bottom: 4rem; }
 #editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--on); color: var(--text); }
 #editor .cm-completionDetail { color: var(--faint); font-style: normal; font-size: .85em; }
 .editing #tray, .editing #hint { display: none; }
+
+/* The card that asks for a star or a coffee. The comments' corner is on the right, so it takes the left. */
+#favor { position: fixed; z-index: 6; left: .8rem; bottom: .8rem; width: min(21rem, calc(100vw - 1.6rem)); box-sizing: border-box; padding: .8rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); font-size: 14px; line-height: 1.45; }
+#favor[hidden], .editing #favor, #favor .note:empty { display: none; }
+#favor p { margin: 0 0 .7rem; }
+#favor div { display: flex; gap: .4rem; }
+#favor div + div { margin-top: .35rem; justify-content: space-between; }
+#favor button { font-size: 13px; }
+#favor div:first-of-type button { flex: 1; padding-block: .45em; }
+#favor button.main { background: var(--link); color: var(--bg); border-color: transparent; }
+#favor button.quiet { border: 0; background: none; color: var(--soft); padding-inline: .3em; }
+#favor button.quiet:hover { text-decoration: underline; }
+#favor .note { margin: .6rem 0 0; color: var(--soft); }
+@media (min-width: 900px) { .side #favor { left: calc(17rem + .8rem); } }

@@ -1,9 +1,9 @@
 """Run: python3 tests/test_reader.py"""
-import http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import datetime, http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import comments, pages, reader, render, vault
+import comments, favor, pages, reader, render, vault
 from mistune.plugins import footnotes
 
 with socket.socket() as s:
@@ -447,6 +447,47 @@ class Commenting(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.c.file).read_text(), '{broken')
 
 
+class Favor(unittest.TestCase):
+    """The card that asks for a star or a coffee."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for where, name, new in ((vault, 'HOME', tmp.name), (favor, 'launch', lambda what: self.opened.append(what))):
+            self.addCleanup(setattr, where, name, getattr(where, name))
+            setattr(where, name, new)
+        self.opened = []
+        self.file = pathlib.Path(tmp.name, 'favor.json')
+
+    def day(self, n):
+        return datetime.date(2030, 1, 1) + datetime.timedelta(n)
+
+    def test_when_it_asks(self):
+        # Ten different days of reading, however often on each and however far apart.
+        self.assertEqual([bool(favor.card(self.day(n))) for n in (0, 0, 0, 1, 2, 3, 9, 9, 10, 11, 12, 20, 21, 22)], [False] * 12 + [True, True])
+        favor.answer('snooze', self.day(22))
+        self.assertEqual([bool(favor.card(self.day(n))) for n in (22, 35, 36, 40)], [False, False, True, True])
+        self.assertEqual(self.opened, [])
+
+    def test_answers_that_end_it(self):
+        for what, opens in (('star', 'https://github.com/'), ('coffee', 'https://ko-fi.com/'), ('never', None)):
+            self.file.write_text('{"after": "2030-01-01"}')
+            self.assertTrue(favor.card(self.day(1)))
+            favor.answer(what, self.day(1))
+            favor.answer('snooze', self.day(1))  # another window's card
+            self.assertEqual(favor.card(self.day(9999)), '')
+            self.assertTrue(self.opened.pop().startswith(opens) if opens else not self.opened)
+        with self.assertRaises(vault.Refused):
+            favor.answer('https://example.org')
+
+    def test_a_broken_file_never_asks(self):
+        for text in ('{"nev', '[]', '7'):
+            self.file.write_text(text)
+            self.assertEqual(favor.card(self.day(0)), '')
+        self.file.write_text('{"days": 3}')
+        self.assertEqual(favor.card(self.day(0)), '')
+
+
 class Running(unittest.TestCase):
     """The real thing: two folders, one reader."""
 
@@ -552,6 +593,16 @@ class Running(unittest.TestCase):
         self.assertEqual(json.loads(self.get(path(two) + '_comments')[1])['comments'], [])
         # Opening a page in its app, with a stand-in for the app.
         opened = pathlib.Path(self.tmp, 'opened')
+        # The card is only for a page someone opened, and only the reader's own pages can answer it.
+        write(self.tmp, {'state/favor.json': '{"after": "2020-01-01"}'})
+        asks = lambda **h: 'id=favor' in self.get(path(one) + 'a.md', headers=h)[1]
+        self.assertEqual([asks(), asks(**{'Sec-Fetch-Dest': 'empty'}), asks(**{'Sec-Fetch-Dest': 'iframe'})], [False, False, True])
+        self.assertEqual(self.post(path(one) + '_favor', {'do': 'star'}, Origin='https://example.org')[0], 403)
+        self.assertEqual(self.post(path(one) + '_favor', {'do': 'rm'})[0], 400)
+        self.assertEqual(self.post(path(one) + '_favor', {'do': 'star'})[0], 200)
+        self.assertEqual(pathlib.Path(self.tmp, 'opened').read_text().strip(), 'https://github.com/AlexHagemeister/vault-editor')
+        self.assertFalse(asks(**{'Sec-Fetch-Dest': 'document'}))
+        os.remove(self.tmp + '/opened')
         open_it = path(one) + '_open/a.md'
         self.assertEqual(self.post(open_it, {}, Origin='https://evil.example')[0], 403)
         self.assertEqual(self.post(path(one) + '_open/..%2f..%2fsecret/s.md', {})[0], 404)

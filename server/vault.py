@@ -82,6 +82,17 @@ def write(path, data, mode):
         os.fsync(f.fileno())
 
 
+def launch(what):
+    """Open a file or an address in the app the person uses for it."""
+    try:
+        done = subprocess.run(['open' if sys.platform == 'darwin' else 'xdg-open', what], timeout=10,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        done = False
+    if not done:
+        raise Refused(500, 'No app opened this.')
+
+
 def read(path):
     with open(path, encoding='utf8', errors='replace') as f:
         return f.read()
@@ -300,14 +311,7 @@ class Folder:
 
     def opens(self, rel):
         """Open a page outside the reader."""
-        what = 'obsidian://open?path=' + U.quote(self.full(rel), safe='') if self.app(rel) else self.full(rel)
-        try:
-            done = subprocess.run(['open' if sys.platform == 'darwin' else 'xdg-open', what], timeout=10,
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            done = False
-        if not done:
-            raise Refused(500, 'No app opened this file.')
+        launch('obsidian://open?path=' + U.quote(self.full(rel), safe='') if self.app(rel) else self.full(rel))
 
     def source(self, rel):
         """A page's text for the editor, and the version it is."""
