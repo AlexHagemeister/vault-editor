@@ -28,9 +28,9 @@ Paste this into Claude Code:
 Install the Vault Editor plugin for me: https://github.com/AlexHagemeister/vault-editor
 ```
 
-Then start a new session and click any markdown file Claude mentions. It opens as a page beside the chat.
+Then start a new session in a folder with markdown files and ask Claude, *which notes should I read first?* Click one in its answer, and it opens as a page beside the chat.
 
-Works on macOS and Linux. It needs Python 3.9 or later and nothing else.
+Works on macOS and Linux, with Python 3.9 or later. There is nothing else to set up.
 
 <details>
 <summary><b>Install it yourself</b></summary>
@@ -51,15 +51,16 @@ Works on macOS and Linux. It needs Python 3.9 or later and nothing else.
 
 If someone gave you this page and asked you to install the plugin:
 
-1. Check that `python3 --version` says 3.9 or later. If it doesn't, tell them and stop.
-2. Run these two. The first part finds Claude Code even when `claude` isn't on the path, as in the desktop app.
+1. Check that this is macOS or Linux, and that `python3 --version` says 3.9 or later. If not, tell them and stop.
+2. Run these two. `${CLAUDE_CODE_EXECPATH:-claude}` finds Claude Code even when `claude` isn't on the path, as in the desktop app.
 
    ```sh
    "${CLAUDE_CODE_EXECPATH:-claude}" plugin marketplace add AlexHagemeister/vault-editor
    "${CLAUDE_CODE_EXECPATH:-claude}" plugin install vault-editor@vault-editor
    ```
 
-3. Tell them it is installed, and that it starts working in their next new session. There, they can click any markdown file you mention.
+3. Run `"${CLAUDE_CODE_EXECPATH:-claude}" plugin list`. It should show `vault-editor@vault-editor` as enabled. If a step failed, show them the error.
+4. Tell them it is installed, and that it starts working in their next new session. There, they can click any markdown file you mention.
 
 To update it later, run `"${CLAUDE_CODE_EXECPATH:-claude}" plugin update vault-editor@vault-editor`.
 
