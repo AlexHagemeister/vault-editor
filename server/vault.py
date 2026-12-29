@@ -5,7 +5,7 @@ Only markdown, pictures and PDFs count, and nothing in hidden folders except .cl
 import hashlib, json, os, re, threading, time, unicodedata
 import urllib.parse as U
 
-from render import IMAGES, anchor, to_html
+from render import IMAGES, anchor, excerpt, to_html
 
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
 PAGES = ('.md', '.markdown')
@@ -16,6 +16,7 @@ CONFIG = '.vault-editor.json'
 # Versions a save replaced are kept for a month, the last KEEP of each page.
 FORGET = 30 * 86400
 KEEP = 50
+DEEPEST, MOST_EMBEDS = 4, 40
 # One save at a time, in every folder. Also held while the reader quits, so it never stops halfway through one.
 SAVING = threading.Lock()
 LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\((?:<([^>#:\n]+)|([^)>#:\s]+))')
@@ -316,14 +317,25 @@ class Folder:
     def url(self, rel):
         return f'/{U.quote(self.name)}/{U.quote(rel)}'
 
-    def render(self, rel):
-        """A page's title, properties and body as HTML."""
+    def render(self, rel, above=(), left=None):
+        """A page's title, properties and body as HTML.
+
+        Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
+        and `left` holds how many more may be drawn, so pages that embed each other come to an end.
+        """
+        above, left = above + (rel,), left or [MOST_EMBEDS]
         props, text = properties(read(self.full(rel)))
 
         def find(target, is_wiki):
             to = self.resolve(target, rel, is_wiki)
             return (to, self.url(to)) if to else None
-        return title_of(props, rel), props, to_html(text, find)
+
+        def embed(to, at):
+            if not is_page(to) or to in above or len(above) >= DEEPEST or not left[0]:
+                return None
+            left[0] -= 1
+            return excerpt(self.render(to, above, left)[2], at)
+        return title_of(props, rel), props, to_html(text, find, embed)
 
     def search(self, query, limit=30):
         """Pages whose text holds every word of the query, the likeliest first."""

@@ -1,7 +1,7 @@
 """The HTML around a page: its frame, the folder's front page, and the preview on hover."""
 import html, os, re, time
 
-from render import IMAGES
+from render import IMAGES, excerpt
 from vault import is_page, stem
 
 
@@ -12,11 +12,9 @@ def peek(vault, rel, at=''):
     if not is_page(rel):
         return f'<p>{html.escape(rel)}</p>'
     title, _, body = vault.render(rel)
-    body = body.split('<section id="footnotes"')[0]
-    body = re.sub(r'<a[^>]*class="footnote-ref".*?</a>', '', body, flags=re.S)
-    section = re.search(rf'<h[1-6] id="{re.escape(html.escape(at))}"', body) if at else None
-    body = re.sub(r' id="[^"]*"', '', body[section.start():] if section else body)
-    out, size = '' if section or re.match(r'\s*<h1\b', body) else f'<h1>{html.escape(title)}</h1>', 0
+    has_part = at and f' id="{html.escape(at)}"' in body
+    body = excerpt(body, at)
+    out, size = '' if has_part or re.match(r'\s*<h1\b', body) else f'<h1>{html.escape(title)}</h1>', 0
     for tag, rest in re.findall(r'<(p|ul|ol|h[1-4]|table|blockquote|pre)\b(.*?)</\1>', body, re.S):
         out += f'<{tag}{rest}</{tag}>'
         size += len(re.sub('<[^>]+>', '', rest))

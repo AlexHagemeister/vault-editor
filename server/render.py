@@ -1,11 +1,13 @@
 """Markdown to HTML, the way Obsidian reads it: [[links]], ![[embeds]], footnotes
-(both kinds), tables, task lists. Extends the copy of mistune beside this file."""
+(both kinds), callouts, formulas, embedded pages, tables, task lists. Extends the
+copy of mistune beside this file."""
 import html, os, re, sys
 from html.parser import HTMLParser
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mistune  # noqa: E402
+from formula import to_mathml  # noqa: E402
 from mistune.plugins import table  # noqa: E402
 from mistune.util import striptags  # noqa: E402
 
@@ -80,10 +82,10 @@ def slug(text):
 
 
 def anchor(url):
-    """The part of a link after #, as the id of a heading on the page. A block (#^id) has none."""
+    """The part of a link after #, as an id on the page: h- for a heading, b- for a block (#^name)."""
     part = unquote(url).rpartition('#')[2] if '#' in url else ''
-    # The h- keeps a heading's id from being one the reader's own page uses.
-    return f'#h-{slug(part)}' if part and not part.startswith('^') else ''
+    # The letter keeps it from being an id the reader's own page uses.
+    return ('#b-' if part.startswith('^') else '#h-') + slug(part) if part else ''
 
 
 # ---- What only Obsidian has, as rules for mistune ----
@@ -91,6 +93,15 @@ WIKI = r'!?\[\[(?P<wiki_to>[^\[\]|\\\n]{1,300})(?:\\?\|(?P<wiki_as>[^\]\n]{0,500
 # What to step over, or count, to find where an inline note ends.
 IN_NOTE = re.compile(r'(`+)(?!`).*?(?<!`)\1(?!`)|\\.|[\[\]]', re.S)
 LONGEST_NOTE = 5000
+# Each kind of callout, and the one whose color it takes.
+CALLOUTS = {name: kind for kind, names in {
+    'note': 'note info todo', 'tip': 'tip hint important abstract summary tldr', 'done': 'success check done',
+    'question': 'question help faq', 'warning': 'warning caution attention', 'danger': 'danger error bug failure fail missing',
+    'example': 'example', 'quote': 'quote cite'}.items() for name in names.split()}
+FORMULA = r'\$\$(?P<block_latex>[^$]{1,5000}?)\$\$|\$(?![\s$])(?P<latex>(?:[^$\n\\]|\\.){0,1000}?(?:[^\s$\\]|\\[^\s]))\$(?![\d$])'
+FORMULA_BLOCK = r'^ {0,3}\$\$(?P<alone_latex>[^$]{1,5000}?)\$\$[ \t]*(?:\n|$)'
+# "$5 (or $6" and "$5-$6" are prices.
+MONEY = re.compile(r'~?\d[\d,.]*(?:\s+\(|\s+[a-z]{2,}|\s*[-\u2013]$)')
 
 
 def parse_wiki(inline, m, state):
@@ -100,9 +111,10 @@ def parse_wiki(inline, m, state):
         size = re.match(r'(\d+)(?:x\d+)?$', words)
         state.append_token({'type': 'picture', 'raw': '' if size else words, 'attrs': {'url': to, 'width': size[1] if size else ''}})
         return m.end()
+    is_embed = m[0][0] == '!'
     inside = state.copy()
-    inside.src, inside.in_link = words or to, True
-    state.append_token({'type': 'link', 'children': inline.render(inside), 'attrs': {'url': to, 'is_wiki': True}})
+    inside.src, inside.in_link = words or ' > '.join(filter(None, to.split('#'))), True
+    state.append_token({'type': 'link', 'children': inline.render(inside), 'attrs': {'url': to, 'is_wiki': True, 'is_embed': is_embed}})
     return m.end()
 
 
@@ -126,6 +138,26 @@ def parse_note(inline, m, state):
     return b.end()
 
 
+def parse_formula(inline, m, state):
+    """$inline$ and $$block$$ formulas."""
+    latex = m['block_latex'] or m['latex']
+    if m['latex'] and MONEY.match(latex):
+        state.append_token({'type': 'text', 'raw': '$'})
+        return m.start() + 1
+    state.append_token({'type': 'formula', 'raw': latex, 'attrs': {'is_block': bool(m['block_latex'])}})
+    return m.end()
+
+
+def parse_formula_block(block, m, state):
+    state.append_token({'type': 'formula', 'raw': m['alone_latex'], 'attrs': {'is_block': True}})
+    return m.end()
+
+
+def parse_hidden(parser, m, state):
+    """%%a comment%%, which only the person writing sees."""
+    return m.end()
+
+
 def parse_web(inline, m, state):
     """A bare web address, without the punctuation or ** that comes after it."""
     url = m[0]
@@ -141,6 +173,12 @@ def parse_web(inline, m, state):
 def obsidian(md):
     md.inline.register('wiki', WIKI, parse_wiki, before='link')
     md.inline.register('note', r'\^\[', parse_note, before='link')
+    md.inline.register('formula', FORMULA, parse_formula, before='link')
+    md.inline.register('hidden', r'%%[^%]{0,5000}?%%', parse_hidden, before='link')
+    md.block.register('formula_block', FORMULA_BLOCK, parse_formula_block, before='list')
+    md.block.register('hidden_block', r'^ {0,3}%%[^%]{0,50000}?%%[ \t]*(?:\n|$)', parse_hidden, before='list')
+    for rules in (md.block.block_quote_rules, md.block.list_rules):
+        md.block.insert_rule(rules, 'formula_block', before='list')
     md.inline.register('web', r'https?://[^\s<]+', parse_web)
 
 
@@ -153,13 +191,14 @@ table._split_table_cells = split_cells
 
 
 class Page(mistune.HTMLRenderer):
-    """Draws one page. `find` gives the path and address of the file a link names, or None."""
+    """Draws one page. `find` gives the path and address of the file a link names, or None.
+    `embed` gives a page's title and HTML to show inside this one, or None to leave it a link."""
 
-    def __init__(self, find):
+    def __init__(self, find, embed=None):
         super().__init__(escape=False)
-        self.find, self.ids = find, {}
+        self.find, self.embed, self.ids, self.embeds = find, embed, {}, {}
 
-    def link(self, text, url, title=None, is_wiki=False):
+    def link(self, text, url, title=None, is_wiki=False, is_embed=False):
         # `text` is already HTML.
         if url.startswith('#'):
             return f'<a href="{html.escape(anchor(url)) or "#"}">{text}</a>'
@@ -171,7 +210,10 @@ class Page(mistune.HTMLRenderer):
         if not found:
             return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
-        return f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
+        shown = f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
+        if is_embed:
+            self.embeds[shown] = rel, anchor(url)[1:]
+        return shown
 
     def image(self, text, url, title=None, width='', is_wiki=False):
         alt = html.escape(html.unescape(striptags(text)))
@@ -180,6 +222,34 @@ class Page(mistune.HTMLRenderer):
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{alt or "picture on the web"}</a>'
         found = self.find(url, is_wiki)
         return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
+
+    def paragraph(self, text):
+        text, name = self.named(text)
+        # A page is embedded when it has a paragraph to itself, since a page doesn't fit in a line.
+        inside = self.embed(*self.embeds[text]) if self.embed and text in self.embeds else None
+        if inside is not None:
+            return f'<div class="embed"{name}>\n<p class="path">{text}</p>\n{inside}</div>\n'
+        return f'<p{name}>{text}</p>\n'
+
+    def block_text(self, text):
+        text, name = self.named(text)
+        return f'<span{name}>{text}</span>' if name else text
+
+    def named(self, text):
+        """The text without the ^name at its end, and that name as an id."""
+        m = re.search(r'(?:^|\s)\^([A-Za-z0-9-]{1,100})\s*$', text)
+        return (text[:m.start()], f' id="b-{slug(m[1])}"') if m else (text, '')
+
+    def block_quote(self, text):
+        """A quote, or a callout: one that starts with [!kind], then maybe + or - to fold it, and a title."""
+        m = re.match(r'\s*<p>\[!([\w-]{1,40})\]([+-]?)[ \t]*([^\n]*?)(?:\n(.*?))?</p>\n?', text, re.S)
+        if not m or len(re.findall('<(?!/|img|br)', m[3])) != m[3].count('</'):
+            return super().block_quote(text)
+        kind, title = m[1].lower(), m[3].strip() or m[1].replace('-', ' ').capitalize()
+        inside = (f'<p>{m[4]}</p>\n' if m[4] else '') + text[m.end():]
+        box, head = ('details', 'summary') if m[2] else ('div', 'p')
+        return (f'<{box} class="callout" data-kind="{html.escape(CALLOUTS.get(kind, "note"))}"{" open" if m[2] == "+" else ""}>\n'
+                f'<{head} class="title">{title}</{head}>\n{inside}</{box}>\n')
 
     def heading(self, text, level, **attrs):
         name = slug(text) or 'section'
@@ -203,10 +273,25 @@ def _item(r, text, key, index):
     return f'<li id="fn{index}">{text[:-4] + back + "</p>" if text.endswith("</p>") else text + back}</li>\n'
 
 
-def to_html(text, find):
-    page = Page(find)
+def excerpt(body, at=''):
+    """A page's HTML for showing inside another: from the heading or block with the id `at` if there is one,
+    without footnotes or ids, which would clash with the other page's."""
+    body = body.split('<section id="footnotes"')[0]
+    part = re.search(rf'<(h([1-6])|p|span)( id="{re.escape(html.escape(at))}").*?</\1>\s*', body, re.S) if at else None
+    if part and part[2]:
+        end = re.search(rf'<h[1-{part[2]}] id="', body[part.end():])
+        body = body[part.start():part.end() + end.start() if end else len(body)]
+    elif part:
+        body = part[0]
+    body = re.sub(r'<a[^>]*class="footnote-ref".*?</a>', '', body, flags=re.S)
+    return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
+
+
+def to_html(text, find, embed=None):
+    page = Page(find, embed)
     md = mistune.create_markdown(renderer=page, plugins=['table', 'footnotes', 'strikethrough', 'task_lists', 'mark', obsidian])
     page.register('picture', lambda r, text, url, width: r.image(html.escape(text), url, width=width, is_wiki=True))
+    page.register('formula', lambda r, text, is_block: to_mathml(text, is_block))
     page.register('footnote_ref', _ref)
     page.register('footnote_item', _item)
     page.register('footnotes', lambda r, text: f'<section id="footnotes"><hr>\n<ol>\n{text}</ol>\n</section>\n')
