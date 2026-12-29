@@ -35,7 +35,7 @@ class Pages(unittest.TestCase):
     def test_links(self):
         for text in ('See [[house|h]].', '| a |\n|---|\n| [[house\\|h]] |', '| a |\n|---|\n| [[house|h]] |', '[h](home/house.md)', '[[home/house|h]]', '- [[house|h]]: more'):
             self.assertIn('href="/n/home/house.md">h</a>', self.body(text), text)
-        self.assertIn('href="/n/home/house.md#the-roof">h</a>', self.body('[[house#The roof|h]]'))
+        self.assertIn('href="/n/home/house.md#h-the-roof">h</a>', self.body('[[house#The roof|h]]'))
         self.assertIn('class="dead"', self.body('[[nothing]]'))
         self.assertIn('class="dead"', self.body('[[other/house]]'))
         self.assertIn('class="dead"', self.body('[k](keys.json)'))
@@ -59,8 +59,16 @@ class Pages(unittest.TestCase):
     def test_a_page_cannot_run_or_load_anything(self):
         body = self.body('<script>x()</script><img src="https://e.org/t.png" alt="t" onerror="x()"><iframe src="https://e.org"></iframe>\n\n'
                          '<p onclick="x()" id="tray">p</p>\n\n<meta http-equiv="refresh" content="0;url=https://e.org">\n\n[j](javascript:x)\n\n![r](https://e.org/t.png)')
-        for bad in ('<script', '<img', '<iframe', '<meta', 'onclick', 'onerror', 'href="javascript', 'id="tray"'):
+        body += self.body('<div>\n<me<meta>ta http-equiv="refresh" content="0;url=https://e.org">\n<svg/onload=x()><a href="jav&#97;script:x()">a</a>\n<img src=x style="background:url(https://e.org)" onerror=x()>\n<scr<script>ipt>x()</scr</script>ipt>\n</div>\n\n<p style="position:fixed" class=pg>')
+        for bad in ('<script', '<img', '<iframe', '<meta', 'onclick', 'onerror', 'href="javascript', 'href="jav', 'id="tray"', '<svg', '<p style', 'class="pg"'):
             self.assertNotIn(bad, body, bad)
+
+    def test_html_that_is_fine_stays(self):
+        self.assertIn('<details open="">', self.body('<details open><summary>More</summary>\n\nText\n\n</details>'))
+        self.assertIn('H<sub>2</sub>O &amp; <kbd>K</kbd>', self.body('H<sub>2</sub>O &amp; <kbd>K</kbd>'))
+        self.assertIn('href="/n/home/house.md">h</a>', self.body('<a href="home/house.md">h</a>'))
+        self.assertIn('put &lt;name&gt; here', self.body('put <name> here'))
+        self.assertIn('id="h-find"', self.body('## Find'))
 
     def test_finding(self):
         self.body('The [[house|home]] has a red door. See [the lease](papers/lease.md).')

@@ -1,6 +1,7 @@
 """Markdown to HTML, the way Obsidian reads it: [[links]], ![[embeds]], footnotes
 (both kinds), tables, task lists. Uses the copy of mistune beside this file."""
 import html, os, re, sys
+from html.parser import HTMLParser
 from urllib.parse import unquote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -10,12 +11,77 @@ from mistune.util import striptags  # noqa: E402
 IMAGES = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg')
 CODE = re.compile(r'^[ \t>]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t>]*\1[`~]*[ \t]*$|\Z)|(?<!`)(`+)(?!`)(?:(?!\n\s*\n).)+?(?<!`)\2(?!`)', re.S | re.M)
 WIKI = re.compile(r'(!?)\[\[([^\]|\\\n]+)(?:\\?\|([^\]\n]*))?\]\]')
-# Tags a page has no need of. Scripts can't run anyway: the content policy blocks them.
-UNSAFE = re.compile(r'</?(?:script|style|iframe|object|embed|form|input|button|textarea|select|meta|link|base|svg|math|template)\b[^>]*>', re.I)
+# HTML a page may use. Any other tag is dropped, or shown as text when HTML has no such tag.
+TAGS = set('a abbr b bdi bdo blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption '
+           'figure font h1 h2 h3 h4 h5 h6 hr i ins kbd li mark ol p pre q rp rt ruby s samp small span strike strong sub '
+           'summary sup table tbody td tfoot th thead time tr tt u ul var wbr'.split())
+DROPPED = set('html head body title meta link base script style noscript template iframe frame frameset object embed param '
+              'applet form input button textarea select option label fieldset svg g path rect circle line polygon defs use '
+              'math canvas video audio source track picture section article header footer main nav aside dialog'.split())
+ATTRS = set('align valign colspan rowspan open start reversed value width height title lang dir color'.split())
+
+
+class Cleaner(HTMLParser):
+    """Rebuilds a page's own HTML from the parts that are safe. What isn't known to be safe can't get through."""
+
+    def __init__(self, page):
+        super().__init__(convert_charrefs=False)
+        self.page, self.out, self.hidden = page, [], ''
+
+    def clean(self, text):
+        self.feed(text)
+        self.close()
+        return ''.join(self.out)
+
+    def add(self, text):
+        if not self.hidden:
+            self.out.append(text)
+
+    def handle_starttag(self, tag, attrs):
+        given = {k: v or '' for k, v in reversed(attrs)}
+        if tag == 'img':
+            self.add(self.page.image(html.escape(given.get('alt', '')), given.get('src', '')))
+        elif tag == 'a' and 'href' in given:
+            self.add(self.page.link('', given['href'])[:-len('</a>')])
+        elif tag in TAGS:
+            kept = ''.join(f' {k}="{html.escape(v)}"' for k, v in given.items() if k in ATTRS)
+            self.add(f'<{tag}{kept}>')
+        elif tag not in DROPPED:
+            self.add(html.escape(self.get_starttag_text()))
+        elif tag in ('script', 'style'):
+            self.hidden = tag
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.hidden = ''
+
+    def handle_endtag(self, tag):
+        if tag == self.hidden:
+            self.hidden = ''
+        elif tag in TAGS:
+            self.add(f'</{tag}>')
+        elif tag not in DROPPED:
+            self.add(html.escape(f'</{tag}>'))
+
+    def handle_data(self, data):
+        self.add(html.escape(data, quote=False))
+
+    def handle_entityref(self, name):
+        self.add(f'&{name};')
+
+    def handle_charref(self, name):
+        self.add(f'&#{name};')
 
 
 def slug(text):
     return re.sub(r'[^\w\- ]', '', html.unescape(striptags(text))).strip().lower().replace(' ', '-')
+
+
+def anchor(url):
+    """The part of a link after #, as the id of a heading on the page. A block (#^id) has none."""
+    part = unquote(url).rpartition('#')[2] if '#' in url else ''
+    # The h- keeps a heading's id from being one the reader's own page uses.
+    return f'#h-{slug(part)}' if part and not part.startswith('^') else ''
 
 
 def notes(text):
@@ -70,7 +136,7 @@ class Page(mistune.HTMLRenderer):
     def link(self, text, url, title=None):
         # `text` is already HTML.
         if url.startswith('#'):
-            return f'<a href="{html.escape(url)}">{text}</a>'
+            return f'<a href="{html.escape(anchor(url)) or "#"}">{text}</a>'
         if re.match(r'(https?|mailto):', url, re.I):
             return f'<a class="web" href="{html.escape(html.unescape(url))}" rel="noreferrer">{text}</a>'
         if re.match(r'[a-z][a-z0-9+.-]+:', url, re.I):
@@ -79,8 +145,7 @@ class Page(mistune.HTMLRenderer):
         if not found:
             return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
-        frag = '#' + slug(unquote(url.split('#', 1)[1])) if '#' in url else ''
-        return f'<a class="pg" title="{html.escape(rel)}" href="{to}{frag}">{text}</a>'
+        return f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
 
     def image(self, text, url, title=None):
         alt = html.escape(striptags(text))
@@ -93,23 +158,13 @@ class Page(mistune.HTMLRenderer):
     def heading(self, text, level, **attrs):
         name = slug(text) or 'section'
         n = self.ids[name] = self.ids.get(name, -1) + 1
-        return f'<h{level} id="{html.escape(name + (f"-{n}" if n else ""))}">{text}</h{level}>\n'
-
-    def raw(self, text):
-        text = UNSAFE.sub('', text)
-        text = re.sub(r'\s(?:id|class|style|on\w+)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', '', text, flags=re.I)
-
-        def swap(m):
-            alt = re.search(r'\balt=["\']([^"\']*)', m[0])
-            return self.image(html.unescape(alt[1]) if alt else '', html.unescape(m[1]))
-        text = re.sub(r'<img\b[^>]*?\ssrc=["\']([^"\']*)["\'][^>]*>', swap, text, flags=re.I)
-        return re.sub(r'<a\b[^>]*?\shref=["\']([^"\']*)["\'][^>]*>', lambda m: self.link('', html.unescape(m[1]))[:-4], text, flags=re.I)
+        return f'<h{level} id="h-{html.escape(name + (f"-{n}" if n else ""))}">{text}</h{level}>\n'
 
     def inline_html(self, text):
-        return self.raw(text)
+        return Cleaner(self).clean(text)
 
     def block_html(self, text):
-        return self.raw(text) + '\n'
+        return Cleaner(self).clean(text) + '\n'
 
 
 def _ref(r, key, index):
