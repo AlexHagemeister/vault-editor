@@ -266,6 +266,8 @@ class Pages(unittest.TestCase):
             self.assertIn(part, card)
         self.body('<div><p>in</p>\n\nafter')
         self.assertIn('after', pages.peek(self.f, 'a.md'))
+        self.body('![[pic.png]]')
+        self.assertEqual(pages.peek(self.f, 'a.md').count('<img'), 1)
         self.body('word ' * 300 + '\n\nlater')
         self.assertNotIn('later', pages.peek(self.f, 'a.md'))
 

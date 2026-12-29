@@ -15,13 +15,14 @@ def peek(vault, rel, at=''):
     has_part = at and f' id="{html.escape(at)}"' in body
     body = excerpt(body, at)
     out, size = '' if has_part or re.match(r'\s*<h1\b', body) else f'<h1>{html.escape(title)}</h1>', 0
-    for start, end in elements(body):
+    blocks = list(elements(body))
+    for start, end in blocks:
         out += body[start:end]
         size += len(re.sub('<[^>]+>', '', body[start:end]))
         if size > 900:
             break
     # A page's own HTML may never be closed. Then no part of it is whole, and the browser closes it.
-    return out if size else out + body
+    return out if blocks else out + body
 
 
 def table_of(props, find=lambda target: None):
