@@ -5,8 +5,8 @@ Read, edit and comment on your Obsidian vault, or any folder of markdown, right 
 Claude Code shows a linked markdown file as raw text, with `[[links]]` and footnotes left as code. With this plugin, the pages Claude links to open as clean pages instead:
 
 - **It reads like Obsidian.** `[[wikilinks]]`, embedded pages and pictures, callouts, formulas, footnotes, tables and task lists all work. Hover over a link to see the start of its page.
-- **It keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up for a moment.
-- **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, see what changed lately, and see which pages link to this one.
+- **It keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up. A button takes you to changes further down.
+- **Finding pages.** Search names and text with Cmd+O, browse folders with Cmd+\, jump around a long page from Contents, see what changed lately, and see which pages link to this one.
 - **Editing.** Press Cmd+E to change a page as plain text, and Cmd+S to save. If Claude or anything else changed the file in the meantime, nothing is overwritten: you see both versions and choose. One button opens the page in Obsidian, or in the app you use for markdown.
 - **Comments.** Select some words, press C, and say what's off. "Copy for Claude" turns your comments from any number of pages into one message.
 
