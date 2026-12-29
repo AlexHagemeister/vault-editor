@@ -1,7 +1,7 @@
 {
   "name": "vault-editor",
   "displayName": "Vault Editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Opens the markdown pages Claude links to as readable pages beside the chat, with working [[links]], search, comments and editing.",
   "author": {
     "name": "Alex Hagemeister",
@@ -16,5 +16,10 @@
     "wikilinks",
     "notes"
   ],
+  "network": {
+    "hosts": [
+      "localhost"
+    ]
+  },
   "types": "./types/index.d.ts"
 }

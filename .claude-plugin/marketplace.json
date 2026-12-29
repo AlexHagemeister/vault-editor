@@ -8,7 +8,7 @@
     {
       "name": "vault-editor",
       "source": "./",
-      "description": "Opens the markdown pages Claude links to as readable pages beside the chat, with working [[links]], search and comments."
+      "description": "Opens the markdown pages Claude links to as readable pages beside the chat, with working [[links]], search, comments and editing."
     }
   ]
 }
