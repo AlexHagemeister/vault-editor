@@ -1,0 +1,46 @@
+name: ci
+
+# Keep the job name "ci": the rule on main is meant to require that check.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # The oldest Python the reader promises to run on, which is macOS's own.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.9'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Test the reader
+        run: python3 tests/test_reader.py
+
+      - name: Check the scripts parse
+        run: for f in server/*.js; do node --check "$f"; done
+
+      - name: Check and test the plugin
+        run: |
+          claude plugin validate .
+          claude plugin test .
