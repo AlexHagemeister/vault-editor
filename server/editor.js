@@ -142,8 +142,9 @@ async function startEditing() {
   let told = opened.version
   async function look() {
     if (busy) return
-    const now = await ask('/_source' + pathUrl(here))
-    if (busy || now.version === version || now.version === told) return
+    const known = version, now = await ask('/_source' + pathUrl(here))
+    // A save may have finished in the meantime, and then this answer is the older one.
+    if (busy || version !== known || now.version === version || now.version === told) return
     told = now.version
     if (isChanged()) return clash('This file changed while you were editing.')
     const at = [area.selectionStart, area.selectionEnd, area.scrollTop]

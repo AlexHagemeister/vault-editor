@@ -16,7 +16,8 @@ CONFIG = '.vault-editor.json'
 # Versions a save replaced are kept for a month, the last KEEP of each page.
 FORGET = 30 * 86400
 KEEP = 50
-DEEPEST, MOST_EMBEDS = 4, 40
+# Pages inside a page: how deep, how many, and how many characters of HTML in all.
+DEEPEST, MOST_EMBEDS, MOST_EMBEDDED = 4, 40, 3_000_000
 # One save at a time, in every folder. Also held while the reader quits, so it never stops halfway through one.
 SAVING = threading.Lock()
 LINK = re.compile(r'\[\[([^\]|#\\\n]+)|\]\((?:<([^>#:\n]+)|([^)>#:\s]+))')
@@ -165,7 +166,7 @@ class Folder:
         self.names, self._docs, self.scanned = {}, {}, 0.0
         self.lock = threading.Lock()
         self.listings = 0  # goes up when a file comes or goes, since links may then lead elsewhere
-        self.inside = {}  # the pages last drawn inside each page
+        self.inside = {}  # for each page, the files it was last drawn from and how they were then
 
     def full(self, rel):
         return os.path.join(self.root, rel)
@@ -277,17 +278,20 @@ class Folder:
             at = os.path.dirname(at)
         return '' if os.access(self.full(rel), os.W_OK) else 'This file is read-only on this computer.'
 
-    def stamp(self, rel):
-        """Changes when what the page shows may have: its file, a page inside it, or where links lead."""
+    def stamp(self, rel, is_drawn=False):
+        """Changes when what the page shows may have: its file, a page inside it, or where links lead.
+        With `is_drawn`, the one for the page as it was last drawn."""
         self.scan(10)
-        seen = []
-        for path in [rel] + sorted(self.inside.get(rel, ())):
-            try:
-                s = os.stat(self.full(path))
-                seen.append((path, s.st_mtime_ns, s.st_size))
-            except OSError:
-                seen.append(path)
-        return version(repr((self.listings, seen)).encode())[:16]
+        drawn = self.inside.get(rel) or {rel: None}
+        now = drawn if is_drawn else {path: self.state(path) for path in drawn}
+        return version(repr((self.listings, sorted(now.items()))).encode())[:16]
+
+    def state(self, rel):
+        try:
+            s = os.stat(self.full(rel))
+            return s.st_mtime_ns, s.st_size
+        except OSError:
+            return None
 
     def app(self, rel):
         """Which app `opens` a page in: Obsidian for a page of an Obsidian vault, or else whatever the computer uses."""
@@ -358,9 +362,8 @@ class Folder:
         Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
         and `shared` holds how many more may be drawn, so pages that embed each other come to an end, and the ones drawn already.
         """
-        if not above:
-            self.inside[rel] = set()
-        above, shared = above + (rel,), shared or {'left': MOST_EMBEDS}
+        above, shared = above + (rel,), shared or {'left': MOST_EMBEDS, 'room': MOST_EMBEDDED, 'files': {}}
+        shared['files'][rel] = self.state(rel)
         props, text = properties(read(self.full(rel)))
 
         def find(target, is_wiki):
@@ -371,14 +374,20 @@ class Folder:
             if not is_page(to) or to in above or len(above) >= DEEPEST or not shared['left']:
                 return None
             shared['left'] -= 1
-            self.inside[above[0]].add(to)
             if (to, above) not in shared:
                 shared[to, above] = self.render(to, above, shared)[2]
             body = shared[to, above]
             if at and f' id="{html.escape(at)}"' not in body:
                 return '<p class="path">That part of the page isn\u2019t there.</p>\n'
-            return excerpt(body, at)
-        return title_of(props, text, rel), props, to_html(text, find, embed)
+            part = excerpt(body, at)
+            if len(part) > shared['room']:
+                return None
+            shared['room'] -= len(part)
+            return part
+        body = to_html(text, find, embed)
+        if len(above) == 1:
+            self.inside[rel] = shared['files']
+        return title_of(props, text, rel), props, body
 
     def search(self, query, limit=30):
         """Pages whose text holds every word of the query, the likeliest first."""

@@ -86,11 +86,28 @@ function redraw(fresh) {
   const next = now.map(e => pool.get(html(e))?.shift() ?? e)
   const stays = new Set(next.filter(e => e.ownerDocument === document))
   // A box the person opened or closed stays that way when its text changes.
-  const boxes = root => [...root.querySelectorAll('details')].map(d => [d.querySelector('summary')?.textContent, d])
+  const boxes = root => {
+    const count = {}
+    return [...root.querySelectorAll('details')].map(d => {
+      const name = d.querySelector('summary')?.textContent
+      return [`${name} ${count[name] = (count[name] ?? 0) + 1}`, d]
+    })
+  }
   const isOpenNow = new Map(boxes(article).map(([name, d]) => [name, d.open]))
   for (const [name, d] of boxes(fresh)) d.open = isOpenNow.get(name) ?? d.open
-  // Hold the page still by the first block on screen that stays.
-  const anchor = was.find(e => stays.has(e) && e.getBoundingClientRect().bottom > 0), top = anchor?.getBoundingClientRect().top
+  // Hold the page still by the first thing on screen that stays: a block, or a row of a list or table that changed.
+  const isBelowTop = e => e.getBoundingClientRect().bottom > 0
+  const newRows = Map.groupBy(next.filter(e => !stays.has(e)).flatMap(e => [...e.querySelectorAll(ROWS)]), lookOf)
+  let anchor, stand
+  for (const e of was.filter(isBelowTop)) {
+    if (stays.has(e)) anchor = stand = e
+    else {
+      anchor = [...e.querySelectorAll(ROWS)].find(x => isBelowTop(x) && newRows.get(lookOf(x))?.length === 1)
+      stand = anchor && newRows.get(lookOf(anchor))[0]
+    }
+    if (anchor) break
+  }
+  const top = anchor?.getBoundingClientRect().top
   const root = document.documentElement
   root.style.overflowAnchor = 'none'  // or the browser does it too
   was.filter(e => !stays.has(e)).forEach(e => e.remove())
@@ -99,15 +116,17 @@ function redraw(fresh) {
     if (e === at) at = at.nextElementSibling
     else article.insertBefore(e, at ?? null)
   }
-  if (anchor) scrollBy(0, anchor.getBoundingClientRect().top - top)
+  if (anchor) scrollBy(0, stand.getBoundingClientRect().top - top)
   requestAnimationFrame(() => requestAnimationFrame(() => { root.style.overflowAnchor = '' }))
   for (const e of next.filter(e => !stays.has(e))) light(e, known)
+  document.getElementById('contents').hidden = headings().length < 3
   drawNews()
   drawMarks()
   drawTray()
 }
 
 const isSelecting = () => !getSelection().isCollapsed && article.contains(getSelection().anchorNode)
+let told = ''  // the stamp of a change that waits for a selection to go
 async function keepUp() {
   if (document.hidden || writer) return
   const now = (await ask('/_stamp' + pathUrl(here))).stamp
@@ -119,12 +138,21 @@ async function keepUp() {
     stamp = now
     return
   }
-  if (isSelecting()) return tell('This page changed. Show the new text', () => { getSelection().removeAllRanges(); keepUp().catch(() => {}) }, 'waiting')
+  if (isSelecting() && told === now) return
   const r = await fetch(urlOf(here))
   const text = await r.text()
   // The person may have started something while the page was on its way. Then it waits for the next look.
-  if (!r.ok || editing || writer || isSelecting()) return
+  if (!r.ok || editing || writer) return
   const fresh = new DOMParser().parseFromString(text, 'text/html')
+  if (isSelecting()) {
+    wrapLoose(article)
+    wrapLoose(fresh.querySelector('main'))
+    told = now
+    if (blocks(article).map(html).join() !== blocks(fresh.querySelector('main')).map(html).join()) {
+      tell('This page changed. Show the new text', () => { told = ''; getSelection().removeAllRanges(); keepUp().catch(() => {}) }, 'waiting')
+    }
+    return
+  }
   stamp = fresh.body.dataset.stamp
   document.title = fresh.title
   news.className = ''
@@ -136,15 +164,17 @@ async function keepUp() {
 if (here && stamp) {
   const again = () => keepUp().catch(() => {}).finally(() => setTimeout(again, LOOK_MS))
   setTimeout(again, LOOK_MS)
-  document.getElementById('open').onclick = async e => {
-    const button = e.target, label = button.textContent
+  const button = document.getElementById('open'), label = button.textContent
+  button.onclick = async () => {
+    button.disabled = true
+    button.textContent = 'Opening\u2026'
+    let ms = 1500
     try {
-      button.textContent = 'Opening\u2026'
-      setTimeout(() => { button.textContent = label }, 1500)
       await ask('/_open' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
     } catch (err) {
       button.textContent = err.message
-      setTimeout(() => { button.textContent = label }, 4000)
+      ms = 4000
     }
+    setTimeout(() => { button.textContent = label; button.disabled = false }, ms)
   }
 }

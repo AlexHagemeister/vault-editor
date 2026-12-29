@@ -1,5 +1,5 @@
 """Run: python3 tests/test_reader.py"""
-import http.client, json, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
@@ -77,7 +77,7 @@ class Pages(unittest.TestCase):
         self.assertIn('<math display="inline"><mrow><msub><mi>a</mi><mn>1</mn></msub>', self.body('So $a_1 * b_1$ is'))
         for text in ('$$\na_1\n= 2\n$$', '> $$\n> a_1\n> = 2\n> $$', '- x\n\n  $$\n  a_1\n  = 2\n  $$', 'So $$a_1 = 2$$ is'):
             self.assertRegex(self.body(text), '<(div|span) class="formula"><math display="block">', text)
-        self.assertIn('<math', self.body('the $i$th and $y$-axis'))
+        self.assertEqual(self.body(r'A 10$\mu$m gap at 5$^\circ$C, the n$^{th}$, x$_1$, $i$th and $y$-axis').count('<math'), 6)
         self.assertNotIn('100', self.body(r'$\rule{100em}{100em}$'))
         for text in ('It is $5 and $10.', 'From $1,009 ($5 a day) to $6', '$87.26-$88', 'a \\$x$', '`$x$`', '$ x $', 'costs $20', '$HOME/$USER', 'PATH=$PATH:$HOME/bin', '"$FOO"$BAR', '$5/mo, or 5$', 'a$b and c$d', 'Nopa $$ and Zuni $$$'):
             self.assertNotIn('<math', self.body(text), text)
@@ -103,6 +103,16 @@ class Pages(unittest.TestCase):
         write(self.root, {'t.md': 'Before.\n\n| a |\n|---|\n| cell |\n\n^tab\n\nAfter.'})
         body = self.body('![[t#^tab]]')
         self.assertTrue('cell' in body and 'Before' not in body and 'After' not in body)
+        write(self.root, {'c.md': 'Before.\n\n> [!note] T\n> > in\n>\n> inside ^abc\n\nBetween.\n\n> [!tip] First ^top\n> more\n\n![[pic.png]] ^fig\n\nAfter.', 'pic.png': 'x'})
+        self.f.scan(0)
+        body = self.body('![[c#^fig]]')
+        self.assertTrue('<img' in body and 'Between' not in body and 'After' not in body)
+        for part in re.findall(r'id="b-([a-z]+)"', self.f.render('c.md')[2]):
+            body = self.body(f'![[c#^{part}]]')
+            self.assertTrue('Before' not in body and 'After' not in body, part)
+        write(self.root, {'x.md': '![[y]]\n\n' * 14, 'y.md': '![[z]]\n\n' * 13, 'z.md': '![[w]]\n\n' * 13, 'w.md': 'word ' * 4000})
+        self.f.scan(0)
+        self.assertLess(len(self.f.render('x.md')[2]), 2 * vault.MOST_EMBEDDED)
         body = self.body('![[in#Nope]]')
         self.assertTrue('there' in body and 'Top.' not in body)
         self.assertNotIn('class="embed"', self.body('In a line, ![[in]] is a link.'))

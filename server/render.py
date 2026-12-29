@@ -101,7 +101,7 @@ CALLOUTS = {name: kind for kind, names in {
     'note': 'note info todo', 'tip': 'tip hint important abstract summary tldr', 'done': 'success check done',
     'question': 'question help faq', 'warning': 'warning caution attention', 'danger': 'danger error bug failure fail missing',
     'example': 'example', 'quote': 'quote cite'}.items() for name in names.split()}
-FORMULA = r'(?<!\$)\$\$(?P<block_latex>[^$]{1,5000}?)\$\$(?!\$)|(?<![\w$])\$(?![\s$])(?P<latex>(?:[^$\n\\]|\\.){0,1000}?(?:[^\s$\\]|\\[^\s]))\$(?![\d$])'
+FORMULA = r'(?<!\$)\$\$(?P<block_latex>[^$]{1,5000}?)\$\$(?!\$)|(?:(?<![\w$])|(?<=\w)(?=\$[\\^_{]))\$(?![\s$])(?P<latex>(?:[^$\n\\]|\\.){0,1000}?(?:[^\s$\\]|\\[^\s]))\$(?![\d$])'
 FORMULA_BLOCK = r'^ {0,3}\$\$(?P<alone_latex>[^$]{1,5000}?)\$\$[ \t]*(?:\n|$)'
 # "$5 (or $6", "$5-$6" and "$5/mo or 6$" are prices, and "$HOME/$USER" are names in a shell.
 NOT_LATEX = re.compile(r'~?\d[\d,.]*(?:\s+\(|\s+[a-z]{2,}|/(?:mo|yr|hr|day|week|month|year|hour|user|seat)\b|\s*[-\u2013]$)|.*[/:"]$')
@@ -285,29 +285,36 @@ def _formula(r, text, box):
     return f'<{box} class="formula">{shown}</{box}>' + ('\n' if box == 'div' else '') if box else shown
 
 
-def last_block(body):
-    """The last whole element of some HTML."""
-    depth = start = 0
-    for tag in re.finditer(r'<(/?)([a-z][a-z0-9]*)\b[^>]*>', body):
+def elements(body, start=0):
+    """Where each whole element of some HTML starts and ends, without the ones inside others."""
+    depth = 0
+    for tag in re.compile(r'<(/?)([a-z][a-z0-9]*)\b[^>]*>').finditer(body, start):
         if tag[2] in ('br', 'hr', 'img', 'input', 'col', 'wbr'):
             continue
-        if not tag[1] and depth == 0:
-            start = tag.start()
-        depth += -1 if tag[1] else 1
-    return body[start:]
+        if tag[1]:
+            depth = max(0, depth - 1)
+        else:
+            if depth == 0:
+                start = tag.start()
+            depth += 1
+        if depth == 0:
+            yield start, tag.end()
 
 
 def excerpt(body, at=''):
     """A page's HTML for showing inside another: from the heading or block with the id `at` if there is one,
     without footnotes or ids, which would clash with the other page's."""
     body = body.split('<section id="footnotes"')[0]
-    part = re.search(rf'<(h([1-6])|p|span)( id="{re.escape(html.escape(at))}").*?</\1>\s*', body, re.S) if at else None
-    if part and part[2]:
-        end = re.search(rf'<h[1-{part[2]}] id="', body[part.end():])
-        body = body[part.start():part.end() + end.start() if end else len(body)]
+    part = re.search(rf'<([a-z][a-z0-9]*)\b[^>]*? id="{re.escape(html.escape(at))}"[^>]*>', body) if at else None
+    if part and re.match('h[1-6]$', part[1]):
+        end = re.compile(rf'<h[1-{part[1][1]}] id="').search(body, part.end())
+        body = body[part.start():end.start() if end else len(body)]
     elif part:
-        # A name on a line of its own is for the block before it.
-        body = part[0] if striptags(part[0]).strip() else last_block(body[:part.start()])
+        start, end = next(elements(body, part.start()), (part.start(), len(body)))
+        if re.fullmatch(r'<p[^>]*>\s*</p>', body[start:end]):
+            # A name on a line of its own is for the block before it.
+            start, end = ([(start, end)] + list(elements(body[:start])))[-1]
+        body = body[start:end] + '\n'
     body = re.sub(r'<a[^>]*class="footnote-ref".*?</a>', '', body, flags=re.S)
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
 

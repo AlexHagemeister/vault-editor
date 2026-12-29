@@ -46,14 +46,14 @@ def table_of(props, find=lambda target: None):
 
     def clean(value):
         value = html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', value.strip()))
-        return re.sub(r'\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|https?://[^\s&<>]+(?:&amp;[^\s&<>]+)*', link, value)
+        return re.sub(r'\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]|https?://[^\s&<>]+(?:&amp;[^\s&<>]+)*(?<![.,;:!?)\]])', link, value)
     return '<table class=props>' + ''.join(
         f'<tr><th>{html.escape(name)}</th><td>{"<br>".join(map(clean, values))}</td></tr>' for name, values in rows) + '</table>'
 
 
 def page(vault, rel, nonce):
-    stamp = vault.stamp(rel)
     title, props, body = vault.render(rel)
+    stamp = vault.stamp(rel, is_drawn=True)
 
     def find(target):
         to = vault.resolve(target, rel, True)
