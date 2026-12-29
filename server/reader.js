@@ -152,7 +152,8 @@ document.addEventListener('keydown', e => {
 })
 // A link to something in a closed tab or box opens it.
 function goToHash() {
-  const e = document.getElementById(decodeURIComponent(location.hash.slice(1)))
+  let e
+  try { e = document.getElementById(decodeURIComponent(location.hash.slice(1))) } catch { return }  // like #%zz, which can't be read
   if (e && hiddenBy(e)) { reveal(e); e.scrollIntoView() }
 }
 addEventListener('hashchange', goToHash)
