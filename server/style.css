@@ -15,6 +15,7 @@ main table { display: block; overflow-x: auto; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 a.dead { color: var(--dead); border-bottom: 1px dashed; }
+a.unsure { border-bottom: 1px dashed; }
 a.other { color: inherit; border-bottom: 1px dotted var(--faint); }
 h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 .6em; }
 h1 { font-size: 1.85em; margin-top: 1em; }
@@ -137,7 +138,7 @@ figcaption > p:last-child { margin-bottom: 0; }
 .card > :is(.head, .foot) { margin: .7rem 0 0; font-size: .85em; color: var(--soft); }
 .card > .head { margin: 0 0 .5rem; }
 .box.aside { padding: .7rem 1rem; font-size: .92em; background: var(--side); border-radius: 8px; }
-.other { padding: .5rem 1rem .7rem; border: 1px dashed var(--line); border-radius: 8px; }
+.box.other { padding: .5rem 1rem .7rem; border: 1px dashed var(--line); border-radius: 8px; }
 .other > .path { margin-bottom: .4em; }
 .other > .path span { margin-left: .5em; }
 .callout[data-kind=plain] { --kind: var(--line); background: none; border: 1px solid var(--line); }

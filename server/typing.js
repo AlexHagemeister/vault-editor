@@ -37,6 +37,7 @@ const IN_LINE = /\{(?:ref|numref|eq|doc|download|button|term|abbr|abbreviation|m
 const CODE_IN_LINE = /(\{[\w:-]+\})?(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g
 const ITEM = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)/
 const UNREAD = /^(?:([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*)(?:[^]*?\n[ \t>]*\2[`~]*[ \t]*$|[^]*)|[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:<!--(?:[^]*?-->|[^]*)|%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$))/gm
+const LABELED_FORMULA = /^ {0,3}\$\$[^$]{1,5000}?\$\$[ \t]*\([^\s()]{1,200}\)[ \t]*$/gm
 /** What a page has of MyST, by the same steps as is_myst in myst.py: 'blocks', only 'words', or ''. */
 function isMyst(text) {
   if (!MAYBE.test(text)) return ''
@@ -440,9 +441,11 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
   const extra = []
   const isIn = (pos, what) => { for (let n = tree.resolveInner(pos, 1); n; n = n.parent) if (what.test(n.name)) return true }
   if (front) extra.push({ from: 0, to: front.length, kind: 'details' })
+  // One with a label after it is part of a paragraph, and the $$ at its end doesn't start another.
+  const plain = isMyst ? text.replace(LABELED_FORMULA, m => ' '.repeat(m.length)) : text
   for (const [kind, pattern] of [['formula', /^[ \t]*\$\$[^$]{1,5000}?\$\$[ \t]*$/gm], ['hidden', /^[ \t]*%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$/gm]]) {
     if (!text.includes(kind === 'formula' ? '$$' : '%%')) continue
-    for (const m of text.matchAll(pattern)) {
+    for (const m of plain.matchAll(pattern)) {
       const from = m.index + /^\s*/.exec(m[0])[0].length
       if (from >= front.length && !isIn(from, /Code|HTMLBlock|Blockquote|Table/)) extra.push({ from, to: m.index + m[0].length, kind })
     }

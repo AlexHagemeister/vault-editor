@@ -114,9 +114,9 @@ Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor 
 
 **It reads MyST too,** the markdown of Jupyter Book and Curvenote. Figures, tables, notes, tabs, cards and cross-references are drawn while you read and while you edit.
 
-Figures and tables get their numbers, and "see Figure 3" takes you to Figure 3.
+Figures and tables get their numbers, and "see Figure 3" takes you to Figure 3, on this page or another.
 
-It doesn't run code or build bibliographies.
+It doesn't run code or build bibliographies. A link to a notebook or a video says what it is, but doesn't open it.
 
 </td>
 <td width="50%" valign="top">
