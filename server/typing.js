@@ -778,6 +778,17 @@ async function offerPages(cx) {
   return { from: typed.from + 2, options, filter: false }
 }
 
+/** How much two texts share at their start and at their end. An emoji is two halves here, and is never cut between them. */
+function sharedEnds(a, b) {
+  const most = Math.min(a.length, b.length)
+  let same = 0, end = 0
+  while (same < most && a[same] === b[same]) same++
+  if (/[\uD800-\uDBFF]/.test(a[same - 1] ?? '')) same--
+  while (end < most - same && a.at(-1 - end) === b.at(-1 - end)) end++
+  if (end && /[\uDC00-\uDFFF]/.test(a.at(-end))) end--
+  return [same, end]
+}
+
 /**
  * The box. `draw` asks the reader for pieces, `changed` hears when the text does, and `panel` is where the search goes.
  * `above` is the space under what comes before the box. Has the few things editor.js needs of it.
@@ -1038,11 +1049,44 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     /** New text for the box, which undo takes back in one step. */
     replace(text, spec = { userEvent: 'input' }) {
       const was = this.value
-      let from = 0, end = 0
-      const most = Math.min(was.length, text.length)
-      while (from < most && was[from] === text[from]) from++
-      while (end < most - from && was.at(-1 - end) === text.at(-1 - end)) end++
+      const [from, end] = sharedEnds(was, text)
       view.dispatch({ changes: { from, to: was.length - end, insert: text.slice(from, text.length - end) }, ...spec })
+    },
+    /** What changed in the file, put in around what was typed: [first line, line after the last, new lines], in order. `text` is what
+     * comes out. The cursor and what is on screen stay where they are. Undo takes back only what was typed, as with `value`.
+     * `take` is asked right before, and when it says no, nothing changes. True when it was done. */
+    async join(changes, text, take = () => true) {
+      const { doc } = view.state, start = n => (n < doc.lines ? doc.line(n + 1).from : doc.length + 1)
+      const set = view.state.changes(changes.map(([a, b, lines]) => {
+        let from = start(a), to = start(b), insert = lines.map(l => l + '\n').join('')
+        // The last line has nothing after it, so there the line break before goes along.
+        if (to > doc.length) [from, to, insert] = [Math.max(0, from - 1), doc.length, (from ? '\n' + insert : insert).slice(0, -1)]
+        // Only the letters that differ, so that the cursor and the undo steps keep their place within a line too.
+        const [same, end] = sharedEnds(doc.sliceString(from, to), insert)
+        return { from: from + same, to: to - end, insert: insert.slice(same, insert.length - end) }
+      }))
+      const next = set.apply(doc)
+      if (next.toString() !== text) {  // the box must have what is in the file
+        if (!take()) return false
+        this.value = text
+        return true
+      }
+      const moved = at => {  // with its line, also when new lines come right before that
+        const { from, number } = doc.lineAt(at), isNew = changes.some(([a, b]) => a < number && number <= b)
+        return isNew ? set.mapPos(at, -1) : set.mapPos(from, 1) + at - from
+      }
+      const spec = ({ anchor, head } = view.state.selection.main) => ({
+        changes: set, selection: { anchor: moved(anchor), head: moved(head) }, annotations: Transaction.addToHistory.of(false),
+      })
+      if (!plain) {  // drawn first, or the page would jump when it is
+        const after = view.state.update(spec()).state
+        if (isWanting(after)) await fetchPieces(after.field(looks).wanted).catch(() => {})
+      }
+      if (!take()) return false
+      const at = this.heightOf(this.cursor) === null ? this.top : this.cursor, y = this.heightOf(at)
+      view.dispatch(spec())  // the cursor may have moved since
+      if (y !== null) this.pin(moved(at), y)
+      return true
     },
     get readOnly() { return view.state.readOnly },
     set readOnly(is) { view.dispatch({ effects: lock.reconfigure(is ? EditorState.readOnly.of(true) : []) }) },

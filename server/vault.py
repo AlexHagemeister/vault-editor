@@ -7,6 +7,7 @@ import urllib.parse as U
 from bisect import bisect_left
 
 import myst
+from join import join
 from render import IMAGES, anchor, drawer, excerpt, named_links, piece, slug
 
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
@@ -502,6 +503,17 @@ class Folder:
         if '\0' in text or text.count('\r') != text.count('\r\n') or ('\r\n' in text and bare_lf):
             raise Refused(415, 'This file mixes kinds of line endings, so editing it here would change more than you typed.')
         return {'text': text.replace('\r\n', '\n'), 'version': version(data)}
+
+    def join(self, rel, text, began, was):
+        """What someone typed, `text`, together with what changed in the file since they opened it. `began` is the text they opened, which
+        was the version `was`. Gives the joined text, what it changes in theirs, and the version of the file it is for. Writes nothing."""
+        now = self.source(rel)
+        # The text comes from the browser, so it has to be the one that version names.
+        is_known = was in [version(began.replace('\n', end).encode('utf8', 'surrogatepass')) for end in ('\n', '\r\n')]
+        joined = join(began, text, now['text']) if is_known else None
+        if not joined:
+            raise Refused(409, 'This file changed after you opened it.')
+        return {'text': joined[0], 'changes': joined[1], 'version': now['version']}
 
     def save(self, rel, text, was):
         """Write a page, if it is still the version that was opened. Gives the new version.

@@ -1,9 +1,10 @@
 """Run: python3 tests/test_reader.py"""
-import datetime, http.client, json, os, pathlib, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+import datetime, http.client, itertools, json, os, pathlib, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, unittest
+from collections import Counter
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import comments, favor, myst, pages, reader, render, vault
+import comments, favor, join, myst, pages, reader, render, vault
 from mistune.plugins import footnotes
 
 with socket.socket() as s:
@@ -190,6 +191,8 @@ class Pages(unittest.TestCase):
                 self.assertEqual(ask(path if path.lower().endswith('.md') else path + '.md'), self.f.url(real))
                 self.refused(403, self.f.source, self.f.at(path))
                 self.refused(403, self.f.save, self.f.at(path), 'new', vault.version(b'old'))
+                for rel in (self.f.at(path), path):
+                    self.refused(403, self.f.join, rel, 'new', 'old', vault.version(b'old'))
                 self.assertTrue(self.f.locked(path), path)  # also when the name wasn't looked up
             self.assertEqual((self.f.at('\ufb01ne/ONE.md'), self.f.at('\ufb01ne/d.PDF'), self.f.at('archive\u017f/P.png')), ('fine/one.md', 'fine/d.pdf', 'archives/p.png'))
             self.f.save(self.f.at('\ufb01ne/one.md'), 'old', vault.version(b'old'))
@@ -658,6 +661,197 @@ Second.
         self.refused(403, self.f.source, 'papers/lease.md')
 
 
+class Joining(unittest.TestCase):
+    """What someone typed, joined with what changed in the file meanwhile."""
+
+    def check(self, began, mine, theirs, joined):
+        for a, b in ((mine, theirs), (theirs, mine)):
+            got = join.join(began, a, b)
+            self.assertEqual(got and got[0], joined, (began, a, b))
+            if got:  # the page changes its box by these
+                lines = a.split('\n')
+                for start, end, new in reversed(got[1]):
+                    lines[start:end] = new
+                self.assertEqual('\n'.join(lines), joined)
+
+    def test_changes_that_do_not_touch(self):
+        page = '# Trip\n\nWe go by train.\n\nWe stay two nights.\n\n- [ ] Tickets\n- [ ] Bags\n- [ ] Keys\n'
+        mine = page.replace('train', 'bus')
+        self.check(page, mine, page, mine)
+        self.check(page, mine, page.replace('two', 'three'), mine.replace('two', 'three'))
+        self.check(page, mine, page + '\nBring water.\n', mine + '\nBring water.\n')
+        self.check(page, mine, '---\ntags: x\n---\n' + page, '---\ntags: x\n---\n' + mine)
+        self.check(page, page.replace('[ ] T', '[x] T'), page.replace('[ ] K', '[x] K'), page.replace('[ ] T', '[x] T').replace('[ ] K', '[x] K'))
+        self.check(page, mine, page.replace('We stay two nights.\n\n', ''), None)  # which of the empty lines went isn't plain
+        # Both made the same change, and one of them another.
+        self.check(page, mine, mine, mine)
+        self.check(page, mine, mine.replace('Bags', 'Bag'), mine.replace('Bags', 'Bag'))
+        # What isn't a line break here stays within its line, and the last line may have none after it.
+        self.check('a\u2028b\x0c\n\nc\n\nd', 'a\u2028B\x0c\n\nc\n\nd', 'a\u2028b\x0c\n\nc\n\nd\n', 'a\u2028B\x0c\n\nc\n\nd\n')
+        self.check('\ufeffa\n\nb', '\ufeffA\n\nb', '\ufeffa\n\nB', '\ufeffA\n\nB')
+
+    def test_changes_that_touch(self):
+        for began, mine, theirs in (
+                ('a b c', 'A b c', 'a b C'),  # one line
+                ('a\n\nb\nc\n\nd', 'a\n\nB\nc\n\nd', 'a\n\nb\nC\n\nd'),  # neighbours
+                ('- a\n- b\n- c', '- A\n- b\n- c', '- a\n- B\n- c'),
+                ('a\n\nb', 'a\n\nx\n\nb', 'a\n\ny\n\nb'),  # both put something in at one place
+                ('a\n\nb\n', 'a\n\nb\n\nx\n', 'a\n\nb\n\ny\n'),
+                ('a\n\nb\n\nc', 'a\n\nc', 'a\n\nB\n\nc'),  # one takes out what the other changed
+                ('a\\nb\\nc\\nd', 'a\\nb', 'c\\nd\\nb'),  # one takes out what the other moved
+                ('', 'x', 'y'), ('x', '', 'y'), ('', 'x\n\ny', 'x\n\nz'),
+                ('x\nx\nx\nx\nx', 'x\nx\nx\nx', 'y\nx\nx\nx\nx'),  # which one went?
+                ('---\na: 1\nb: 2\nc: 3\n---\nx', '---\na: 2\nb: 2\nc: 3\n---\nx', '---\na: 1\nb: 2\nc: 4\n---\nx'),
+                ('\ufeff---\na: 1\n\nc: 3\n---\nx', '\ufeff---\na: 2\n\nc: 3\n---\nx', '\ufeff---\na: 1\n\nc: 4\n---\nx'),
+                ('|a|b|\n|-|-|\n|1|2|\n|3|4|\n|5|6|', '|A|b|\n|-|-|\n|1|2|\n|3|4|\n|5|6|', '|a|b|\n|-|-|\n|1|2|\n|3|4|\n|5|6|\n|7|8|'),
+                ('one\ntwo\nthree', 'One\ntwo\nthree', 'one\ntwo\nThree'),  # one paragraph
+                ('- a\n\n  more\n\n  end\n- b', '- A\n\n  more\n\n  end\n- b', '- a\n\n  more\n\n  End\n- b'),  # one item
+                ('```\na\n\nb\n\nc\n```', '```\nA\n\nb\n\nc\n```', '```\na\n\nb\n\nC\n```'),
+                ('~~~\na\n\n- b\n\nc\n~~~', '~~~\nA\n\n- b\n\nc\n~~~', '~~~\na\n\n- b\n\nC\n~~~'),
+                (':::{note}\na\n\n:::{tip}\nb\n:::\n\nc\n:::', ':::{note}\nA\n\n:::{tip}\nb\n:::\n\nc\n:::', ':::{note}\na\n\n:::{tip}\nb\n:::\n\nC\n:::'),
+                ('```\na\n\n- ```\n\nb\n```', '```\nA\n\n- ```\n\nb\n```', '```\na\n\n- ```\n\nB\n```'),  # what doesn't end it
+                (':::{note}\na\n\n```\n:::\n```\n\nb\n:::', ':::{note}\nA\n\n```\n:::\n```\n\nb\n:::', ':::{note}\na\n\n```\n:::\n```\n\nB\n:::'),
+                ('$$\na\n\nb\n\nc\n$$', '$$\nA\n\nb\n\nc\n$$', '$$\na\n\nb\n\nC\n$$'),
+                ('<!--\na\n\nb\n\nc\n-->', '<!--\nA\n\nb\n\nc\n-->', '<!--\na\n\nb\n\nC\n-->'),
+                ('a\n\nb\n\nc\n\nd', '```\n\na\n\nb\n\nc\n\nd', 'a\n\nb\n\nC\n\nd'),  # a fence that opens around the other change
+                ('```\n\na\n\n```\n\nb\n\nc', '```\n\na\n\nb\n\nc', '```\n\na\n\n```\n\nb\n\nC')):
+            self.check(began, mine, theirs, None)
+        # The same places in two blocks don't touch.
+        self.check('```\na\n```\n\nx\n\n```\nb\n```', '```\nA\n```\n\nx\n\n```\nb\n```', '```\na\n```\n\nx\n\n```\nB\n```', '```\nA\n```\n\nx\n\n```\nB\n```')
+
+    def test_many_changes_in_known_places(self):
+        """Each change is made at a known line, so the right answer is known without comparing anything."""
+        rand, joined = random.Random(1), 0
+        for n in range(4000):
+            # Paragraphs with an empty line between. Some say the same.
+            began = [rand.choice(('same', 'also', f'only {i}', f'only {i}', f'only {i}')) for i in range(rand.randint(2, 14))]
+            edits = [None] * len(began)
+            for i in range(len(began)):
+                if rand.random() < .4:
+                    new = rand.choice(([], [f'new {i}'], ['same'], [f'new {i}', began[i]], [began[i], 'also']))
+                    edits[i] = rand.choice(((new, None), (None, new), (new, new)))
+            sides = [[p for i, was in enumerate(began) for p in (edits[i][s] if edits[i] and edits[i][s] is not None else [was])] for s in (0, 1)]
+            right = [p for i, was in enumerate(began) for p in (next(e for e in edits[i] if e is not None) if edits[i] else [was])]
+            got = join.join(*('\n\n'.join(x) for x in (began, *sides)))
+            if got:
+                joined += 1
+                # Paragraphs that say the same can be told apart by nobody, so then every reading of the changes counts.
+                if got[0] != '\n\n'.join(right):
+                    self.assertIn(got[0].split('\n'), self.readings(*('\n\n'.join(x).split('\n') for x in (began, *sides))))
+        self.assertGreater(joined, 1000)
+
+    @staticmethod
+    def readings(b, m, t):
+        """Every text that comes out of joining line by line, for every way to match as many lines as possible, found by trying them all."""
+        def ways(a, c):
+            most = {}
+
+            def longest(i, j):
+                if (i, j) not in most:
+                    most[i, j] = 0 if i == len(a) or j == len(c) else 1 + longest(i + 1, j + 1) if a[i] == c[j] else max(longest(i + 1, j), longest(i, j + 1))
+                return most[i, j]
+
+            def all_from(i, j):
+                left = longest(i, j)
+                if not left:
+                    yield ()
+                    return
+                for x in range(i, len(a)):
+                    for y in range(j, len(c)):
+                        if a[x] == c[y] and longest(x + 1, y + 1) == left - 1:
+                            for rest in all_from(x + 1, y + 1):
+                                yield ((x, y),) + rest
+            return itertools.islice(all_from(0, 0), 3000)
+
+        out, theirs = [], [dict(w) for w in ways(b, t)]
+        for one in ways(b, m):
+            one = dict(one)
+            for two in theirs:
+                text, i, j, k = [], 0, 0, 0
+                for x in [x for x in one if x in two] + [len(b)]:
+                    y, z = one.get(x, len(m)), two.get(x, len(t))
+                    was, my, their = b[i:x], m[j:y], t[k:z]
+                    if my != was and their != was and my != their:
+                        text = None
+                        break
+                    text += (their if my == was else my) + b[x:x + 1]
+                    i, j, k = x + 1, y + 1, z + 1
+                if text not in out:
+                    out.append(text)
+        return out
+
+    def test_every_reading_agrees(self):
+        """Lines that repeat a lot can be matched in many ways. Joined is only what doesn't depend on which."""
+        rand, joined = random.Random(2), 0
+        for n in range(4000):
+            began = [rand.choice('ab#') for _ in range(rand.randint(0, 6))]
+            sides = []
+            for _ in (0, 1):
+                x = began[:]
+                for _ in range(rand.randint(1, 2)):
+                    at = rand.randint(0, len(x))
+                    x[at:at + rand.randint(0, 2)] = rand.choices('ab#c', k=rand.randint(0, 2))
+                sides.append(x or [''])
+            began = began or ['']
+            got = join.join(*('\n'.join(x) for x in (began, *sides)))
+            if got and len({*map('\n'.join, (began, *sides))}) == 3:  # with two alike there is nothing to work out
+                joined += 1
+                others = [r for r in self.readings(began, *sides) if r is not None]
+                self.assertIn(got[0].split('\n'), others, (began, sides))
+                # Only the same change on both sides can be read in two ways, as one or as two. It counts as one.
+                was, (my, their) = Counter(began), map(Counter, sides)
+                self.assertTrue(len(others) == 1 or (my - was) & (their - was) or (was - my) & (was - their), (began, sides))
+        self.assertGreater(joined, 300)
+
+    def test_a_long_page_is_quick(self):
+        same, other = ['x'] * 100_000, [f'line {n}' if n % 2 else '' for n in range(100_000)]
+        started = time.monotonic()
+        self.assertIsNone(join.join('\n'.join(same), '\n'.join(['y'] + same), '\n'.join(same + ['z'])))
+        self.assertIsNone(join.join('', '\n'.join(same), '\n'.join(other)))
+        self.assertIsNone(join.join('\n'.join(same[:900]), '\n'.join(same[:901]), '\n'.join(same[:899])))
+        self.assertIsNotNone(join.join('\n'.join(other), '\n'.join(['y'] + other), '\n'.join(other[:-1] + ['z'])))
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_to_the_byte(self):
+        root = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.addCleanup(setattr, vault, 'HOME', vault.HOME)
+        vault.HOME = os.path.join(root, '.state')
+        path, f = pathlib.Path(root, 'a.md'), vault.Folder('joins', root)
+        for began, now, typed, after in (
+                (b'one\n\ntwo', b'one\n\nTWO', ('one', 'One'), b'One\n\nTWO'),
+                (b'\xef\xbb\xbfone\r\n\r\ntwo\r\n', b'\xef\xbb\xbfone\r\n\r\nTWO\r\n', ('one', 'One \U0001f600'), b'\xef\xbb\xbfOne \xf0\x9f\x98\x80\r\n\r\nTWO\r\n'),
+                (b'one\n\ntwo\n', b'one\r\n\r\ntwo\r\n', ('one', 'One'), b'One\r\n\r\ntwo\r\n')):
+            path.write_bytes(began)
+            opened = f.source('a.md')
+            path.write_bytes(now)
+            mine = opened['text'].replace(*typed)
+            joined = f.join('a.md', mine, opened['text'], opened['version'])
+            self.assertEqual(path.read_bytes(), now)  # joining writes nothing
+            f.save('a.md', joined['text'], joined['version'])
+            self.assertEqual(path.read_bytes(), after)
+            self.assertIn(now, [p.read_bytes() for p in pathlib.Path(vault.HOME, 'before/joins/a.md').iterdir()])
+        opened = f.source('a.md')
+
+        def refuse(status, do, *args):
+            with self.assertRaises(vault.Refused) as no:
+                do(*args)
+            self.assertEqual(no.exception.status, status)
+        # A text that isn't the one that version names, or can't be.
+        for began in (opened['text'] + ' ', '', '\ud800'):
+            refuse(409, f.join, 'a.md', 'x', began, opened['version'])
+        # The file changes once more before the save.
+        joined = f.join('a.md', opened['text'] + 'end', opened['text'], opened['version'])
+        path.write_bytes(b'Another\n')
+        refuse(409, f.save, 'a.md', joined['text'], joined['version'])
+        self.assertEqual(path.read_bytes(), b'Another\n')
+        path.write_bytes(b'one\r\ntwo\n')
+        refuse(415, f.join, 'a.md', 'x', opened['text'], opened['version'])
+        path.write_bytes(b'one\n')
+        write(root, {'.vault-editor.json': '{"readOnly": ["a.md"]}'})
+        refuse(403, f.join, 'a.md', 'x', opened['text'], opened['version'])
+
+
 class LabelsAcrossPages(unittest.TestCase):
     """On a page with MyST, links to labels on other pages, and to files that are there but aren't shown."""
     FIG = ':::{figure} x.png\n:label: %s\n%s\n:::\n\n'
@@ -1099,6 +1293,18 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(path(one) + '_draw/a.md', parts, Origin='https://evil.example')[0], 403)
         self.assertEqual(self.post(path(one) + '_draw/..%2f..%2fsecret/s.md', parts)[0], 404)
         self.assertEqual(self.post(path(one) + '_draw/a.md', ['x'])[0], 400)
+        # Joining is only for the reader's own pages too, and writes nothing.
+        asked = {'text': 'saved\n\nmore', 'began': 'saved', 'was': vault.version(b'saved')}
+        self.assertEqual(json.loads(self.post(path(one) + '_join/a.md', asked)[1]), {'text': 'saved\n\nmore', 'changes': [], 'version': asked['was']})
+        self.assertEqual(self.post(path(one) + '_join/a.md', asked, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_join/..%2f..%2fsecret/s.md', asked)[0], 404)
+        write(self.tmp, {'one/notes/archives/x.md': 'saved', 'one/notes/node_modules/x.md': 'saved', 'one/notes/archives/.vault-editor.json': '{"readOnly": ["x.md"]}'})
+        for p in ('archives/x.md', 'archive%C5%BF/x.md', 'ARCHIVES/X.md', 'node_modules/x.md', 'node_module%C5%BF/x.md', 'NODE_MODULES/x.md'):
+            self.assertIn(self.post(path(one) + '_join/' + p, asked)[0], (403, 404), p)
+        shutil.rmtree(self.tmp + '/one/notes/archives')
+        shutil.rmtree(self.tmp + '/one/notes/node_modules')
+        self.assertEqual([self.post(path(one) + '_join/a.md', x)[0] for x in ({**asked, 'began': 1}, {**asked, 'text': None}, ['x'], {**asked, 'began': 'x'})],
+                         [400, 400, 400, 409])
         self.assertEqual(file.read_text(), 'saved')
         # Comments stay in their folder, and only the reader's own pages and programs here can leave them.
         note = {'put': [{'id': '1', 'path': 'a.md', 'raw': '', 'near': '', 'section': '', 'at': 0, 'note': 'Hello'}]}
