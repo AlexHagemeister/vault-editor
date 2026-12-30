@@ -22,7 +22,7 @@ UNSHOWN = {end: what for what, ends in {
     'A video': 'mp4 mov webm m4v avi', 'A sound': 'mp3 wav m4a ogg flac', 'A picture': 'tif tiff eps ai psd heic bmp avif', 'A document': 'docx pptx xlsx odt epub',
     'An archive': 'zip gz', 'Code': 'py js mjs ts tsx jsx css r jl c h cpp rs go java rb sh sql'}.items() for end in ends.split()}
 PRIVATE = re.compile(r'secret|credential|passw|passphrase|passcode|pwd|setting|config|private|recovery|backup.?code|seed.?phrase|mnemonic|wallet|cookie|login'
-                     r'|token(?!i[sz])|auth(?!or)|key(?!board|note|word|frame|stone)|(?<![a-z])(?:rsa|dsa|ecdsa|ed25519|env|conf|otp|mfa|pin|certs?)(?![a-z])')
+                     r'|token(?!i[sz])|auth(?!or)|(?<![a-z])(?:(?:api|my|ssh|auth|access|host|sign|signing|deploy|license|public)?keys?|rsa|dsa|ecdsa|ed25519|env|conf|otp|mfa|pin|certs?)(?![a-z])')
 # Every MyST project has this one, by this name, so that it is there says nothing.
 MYST_FILE = 'myst.yml'
 # Versions a save replaced are kept for a month, the last KEEP of each page.
@@ -206,6 +206,7 @@ class Folder:
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
         self.listed = set()  # the paths of the files that may be shown, as the disk has them
+        self.spelled = None, {}  # the same by their folded spelling. See `on_disk`
         self.lock = threading.Lock()
         self.listings = 0  # goes up when a file comes or goes, since links may then lead elsewhere
         self.inside = {}  # for each page, the files it was last drawn from and how they were then
@@ -220,7 +221,18 @@ class Folder:
         with self.lock:
             if time.time() - self.scanned < age:
                 return
-            names, docs, loose, listed = {}, {}, [], set()
+            names, docs, loose, listed, links = {}, {}, [], set(), []
+
+            def keep(full, rel):
+                try:
+                    s = os.stat(full)
+                    if is_page(rel) and s.st_size < BIG:
+                        old = self._docs.get(rel)
+                        docs[rel] = old if old and old.stamp == s.st_mtime else Doc(full, rel, s.st_mtime)
+                    names.setdefault(stem(rel), []).append(rel)
+                    listed.add(rel)
+                except OSError:
+                    pass  # gone since it was listed
             for d, subs, files in os.walk(self.root):
                 subs[:] = [s for s in subs if s == '.claude' or not (s.startswith('.') or s in SKIP)]
                 for n in files:
@@ -228,25 +240,18 @@ class Folder:
                     rel = os.path.relpath(full, self.root)
                     if n.rpartition('.')[2].lower() in UNSHOWN or n == MYST_FILE:
                         loose.append(rel)
-                        continue
-                    # A link on disk may lead out of the folder.
-                    if not allowed(rel) or (os.path.islink(full) and not self.at_path(rel)):
-                        continue
-                    try:
-                        s = os.stat(full)
-                        if is_page(rel) and s.st_size < BIG:
-                            old = self._docs.get(rel)
-                            docs[rel] = old if old and old.stamp == s.st_mtime else Doc(full, rel, s.st_mtime)
-                        names.setdefault(stem(rel), []).append(rel)
-                        listed.add(rel)
-                    except OSError:
-                        pass  # gone since it was listed
+                    elif allowed(rel):
+                        links.append((full, rel)) if os.path.islink(full) else keep(full, rel)
+            # A link on disk may lead out of the folder. They come last, since what they lead to is mostly listed by then.
+            self.listed = listed
+            for full, rel in [link for link in links if self.at_path(link[1])]:
+                keep(full, rel)
             self.listings += names != self.names
             if docs == self._docs:
                 docs = self._docs  # so that `labels` can tell that nothing changed
             if loose != self.loose:
                 self.loose = loose
-            self.names, self._docs, self.listed, self.scanned = names, docs, listed, time.time()
+            self.names, self._docs, self.scanned = names, docs, time.time()
 
     def docs(self):
         self.scan()
@@ -267,8 +272,21 @@ class Folder:
 
     def on_disk(self, rel):
         """The path of a file that is there, spelled as the disk has it, or None if that can't be told."""
-        if rel in self.listed:
+        listed = self.listed
+        if rel in listed:
             return rel
+        if self.spelled[0] is not listed:
+            by = {}
+            for p in listed:
+                by.setdefault(folded(p), []).append(p)
+            self.spelled = listed, by
+        try:
+            for p in self.spelled[1].get(folded(rel), []):
+                if os.path.samefile(self.full(p), self.full(rel)):
+                    return p
+        except OSError:
+            pass  # moved since it was listed
+        # It is new, or in a folder that isn't listed.
         at = ''
         for part in rel.split('/'):
             here = self.full(at)
@@ -360,6 +378,8 @@ class Folder:
                 props, text = properties(read(self.full(rel)))
                 found = myst.survey(self.drawer(rel, (rel,), self.fresh(), is_alone=True), text, 'words')
                 labels, headings = found['labels'], found['headings']
+                if not myst.is_myst(text):  # its labels are on formulas and code, which have no id when it is drawn
+                    labels = {name: ('', *on[1:]) for name, on in labels.items()}
                 own = re.search(r'^label:[ \t]*(\S.*)$', props, re.M)
                 own = own and myst.one_name(myst.uncommented(own[1]))
                 if own:  # the page's own label, which leads to its top

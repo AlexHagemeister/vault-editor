@@ -198,6 +198,19 @@ class Pages(unittest.TestCase):
         self.assertTrue(self.f.locked('archives/x.md'))
         self.assertEqual(pathlib.Path(self.root, 'archives/x.md').read_text(), 'old')
 
+    def test_many_links_on_disk_are_quick(self):
+        write(self.root, {f'many/{i}.md': 'x' for i in range(200)})
+        os.makedirs(self.root + '/links')
+        for i in range(400):
+            os.symlink(f'../many/{i % 200}.md', f'{self.root}/links/{i}.md')
+        real, seen = os.listdir, []
+        self.addCleanup(setattr, os, 'listdir', real)
+        os.listdir = lambda *a: seen.append(a) or real(*a)
+        f = vault.Folder('n', self.root)
+        self.assertEqual(sum(p.startswith('links/') for p in f.docs()), 400)
+        self.body(' '.join(f'[x](MANY/{i}.MD)' for i in range(200)))
+        self.assertEqual(seen, [])
+
     def test_names_that_only_capitals_tell_apart(self):
         write(self.root, {'Two.md': 'a', 'keep/x.md': 'k', '.vault-editor.json': '{"readOnly": ["keep"]}'})
         if os.path.exists(self.root + '/two.md'):
@@ -767,6 +780,16 @@ class LabelsAcrossPages(unittest.TestCase):
             stamps.append((self.f.stamp('a.md'), 'dead' in self.f.render('a.md')[2]))
         self.assertEqual([dead for _, dead in stamps], [True, False, True])
         self.assertEqual(len({stamp for stamp, _ in stamps}), 2)
+
+    def test_a_page_without_places_for_its_labels(self):
+        write(self.root, {'only.md': '# Only\n\n$$\na\n$$ (plain-eq)\n\n```{exercise}\n:label: plain-ex\nq\n```\n'})
+        self.assertRegex(self.body('[](#plain-eq) [](#plain-ex) [w](only.md#plain-ex) [](#only)'), '(?:.*href="/n/only.md"){3}.*href="/n/only.md#h-only"')
+
+    def test_names_with_key_in_them(self):
+        for name in ('donkey.csv', 'turkey.csv', 'monkey-data.csv', 'keypoints.ipynb', 'keyboard.py'):
+            self.assertTrue(vault.unshown_kind(name), name)
+        for name in ('key.txt', 'api_key.txt', 'api-key.csv', 'apikey.txt', 'apiKeys.js', 'mykey.txt', 'keys/a.py', 'key-2.txt'):
+            self.assertIsNone(vault.unshown_kind(name), name)
 
     def test_labels_that_only_signs_tell_apart(self):
         figs = self.FIG % ('eq:1.11', 'A') + self.FIG % ('eq:11.1', 'B') + self.FIG % ("eq:'x'", 'C')
