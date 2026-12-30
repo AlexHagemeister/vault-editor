@@ -21,11 +21,18 @@ async function loadComments() {
     drawTray()
   }
 }
-/** Sends a change (`put`, `remove`) to the reader. `removed` is what it took away, for Undo. */
+/** Sends a change (`put`, `remove`) to the reader. `removed` is what it took away, for Undo, which is a function. */
 async function change(what, removed = null) {
   const got = await ask('/_comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(what) })
-  undo = removed
+  undo = removed && (() => putBack(removed))
   show(got)
+}
+const mayKeep = (got, some) => {
+  if (!got.turns && some.some(c => c.turns?.length)) throw new Error('An older Vault Editor is running, which can\u2019t keep replies. Start a new Claude Code session, then try again.')
+}
+async function putBack(some) {
+  mayKeep(await ask('/_comments'), some)
+  await change({ put: some })
 }
 
 // ---- The page's text, without footnote numbers, and where each piece sits ----
@@ -46,35 +53,44 @@ function textMap(root = article) {
   return { nodes, text, root }
 }
 // Spots are compared without the spaces and line ends, which differ between a page as it opened and one drawn again.
-const EDGE = '\0'  // the start and the end of the page, as something to go by
+const EDGE = '\0'  // the start and the end of the page, as something to go by. Where an embedded part ends says nothing.
 const bare = s => s.replace(/\s+/g, '')
 /** The page's text like that, and where in the text each letter was. */
 function bareMap(map) {
   if (map.bare) return map.bare
-  const from = [-1]
+  const edge = map.root === article ? EDGE : '', from = edge ? [-1] : []
   for (const m of map.text.matchAll(/\S+/g)) for (let i = 0; i < m[0].length; i++) from.push(m.index + i)
-  return map.bare = { text: EDGE + bare(map.text) + EDGE, from }
+  return map.bare = { text: edge + bare(map.text) + edge, from }
 }
 const count = (text, s) => { let n = 0; for (let i = text.indexOf(s); i >= 0 && n < 2; i = text.indexOf(s, i + 1)) n++; return n }  // 2 is many
-/** The text before and after some words: on each side as much as it takes for nothing else on the page to look the same. */
+/** The text on each side of some words, and how many of its letters it takes to tell them from the same words elsewhere: none when there are no others. */
 function aroundOf(map, at, raw) {
-  const { text } = bareMap(map), from = bare(map.text.slice(0, at)).length + 1, to = from + bare(raw).length
-  let a = 40, b = 40
-  while (a < 2000 && count(text, text.slice(Math.max(0, from - a), to)) > 1) a *= 2
-  while (b < 2000 && count(text, text.slice(from, to + b)) > 1) b *= 2
-  return [text.slice(Math.max(0, from - a), from), text.slice(to, to + b)]
+  const { text, from: places } = bareMap(map), from = places.findIndex(p => p >= at), to = from + bare(raw).length
+  const isAlone = count(text, text.slice(from, to)) < 2
+  const least = part => {
+    let few = 0, many = 2000
+    while (few < many) { const n = (few + many) >> 1; count(text, part(n)) > 1 ? few = n + 1 : many = n }
+    return few
+  }
+  const back = n => text.slice(Math.max(0, from - n), to), on = n => text.slice(from, to + n)
+  // An embedded part isn't all of its page, so there all that is known counts.
+  const need = isAlone ? [0, 0] : map.root === article ? [least(back), least(on)] : [40, 40]
+  return { around: [text.slice(Math.max(0, from - Math.max(40, need[0])), from), text.slice(to, to + Math.max(40, need[1]))], need }
 }
 /** The same for a comment from before that was kept. It has `near`, 40 characters each way, if its words were on the page twice. */
 function sidesOf(c) {
   const n = Math.min(40, c.at)
-  if (c.around || !c.near.startsWith(c.raw, n)) return c.around
+  if (c.around || !c.near.startsWith(c.raw, n)) return c.around ?? ['', '']
   const after = c.near.slice(n + c.raw.length)
   return [(c.at < 40 ? EDGE : '') + bare(c.near.slice(0, n)), bare(after) + (after.length < 40 ? EDGE : '')]
 }
-/** Where a comment's words are now, or what stands in their place (`isChanged`). Null when that isn't sure: a mark never goes to other words. */
+/**
+ * Where a comment's words are now, or what stands in their place (`isChanged`). Without a `range` they are gone, or it
+ * isn't sure where they are (`isUnsure`): a mark never goes to other words.
+ */
 function spotOf(c, map) {
-  const { text, from: places } = bareMap(map), raw = bare(c.raw), sides = sidesOf(c), [before, after] = sides ?? []
-  if (!raw) return null
+  const { text, from: places } = bareMap(map), raw = bare(c.raw), [before, after] = sidesOf(c), need = c.need ?? (c.near ? [12, 12] : [0, 0])
+  if (!raw) return {}
   const point = (at, end) => {
     const i = map.nodes.findLastIndex(([start]) => (end ? start < at : start <= at))
     return [map.nodes[i][1], at - map.nodes[i][0]]
@@ -85,22 +101,37 @@ function spotOf(c, map) {
     r.setEnd(...point(places[to - 1] + 1, true))
     return r
   }
-  let found = []
-  for (let i = text.indexOf(raw); i >= 0; i = text.indexOf(raw, i + 1)) {
-    if (!sides || (i >= before.length && text.startsWith(before, i - before.length)) || text.startsWith(after, i + raw.length)) found.push(i)
+  const all = []
+  for (let i = text.indexOf(raw); i >= 0; i = text.indexOf(raw, i + 1)) all.push(i)
+  const isAll = before.startsWith(EDGE) && after.endsWith(EDGE)
+  /** Whether what is around the words at `i` is what was around them. A row that is taken out leaves one side as it was, so it takes both. */
+  const fits = i => {
+    let l = 0, r = 0
+    while (l < before.length && before.at(-1 - l) === text[i - 1 - l]) l++
+    while (r < after.length && after[r] === text[i + raw.length + r]) r++
+    // What is beyond the end of an embedded part isn't known, here or then.
+    const isL = l === before.length || i - 1 - l < 0, isR = r === after.length || i + raw.length + r >= text.length
+    if (l + r < 8 && !isAll) return false
+    return ((isL || l >= Math.max(8, need[0])) && (isR || r >= Math.max(8, need[1]))) || (!need[0] && ((isL && l > 7) || (isR && r > 7)))
   }
-  // Words that were on the page once may be somewhere else now, and then only the heading above them tells.
-  if (c.section && (found.length > 1 || !sides)) {
-    const under = found.filter(i => headingBefore(point(places[i], false)[0], map.root) === c.section)
-    if (under.length || !sides) found = under
+  const isUnder = i => headingBefore(point(places[i], false)[0], map.root) === c.section
+  let found = all.filter(fits)
+  if (found.length > 1 && c.section) found = found.filter(isUnder)
+  if (!found.length && !need[0]) {
+    // There were no others like them, so they are the ones, unless they are under another heading now that was there before.
+    const hasHeading = c.section && [...map.root.querySelectorAll('h1, h2, h3, h4')].some(h => h.textContent === c.section)
+    const left = hasHeading ? all.filter(isUnder) : all
+    if (left.length === 1) found = left
   }
   if (found.length) {
     const i = found.reduce((a, b) => (Math.abs(places[b] - c.at) < Math.abs(places[a] - c.at) ? b : a))
     return { range: range(i, i + raw.length) }
   }
-  if (!sides || count(text, before) !== 1 || count(text, after) !== 1) return null
-  const from = text.indexOf(before) + before.length, to = text.indexOf(after)
-  return to > from && to - from < raw.length + 400 ? { range: range(from, to), isChanged: true } : null
+  if (before && after && count(text, before) === 1 && count(text, after) === 1) {
+    const from = text.indexOf(before) + before.length, to = text.indexOf(after)
+    if (to > from && to - from < raw.length + 400) return { range: range(from, to), isChanged: true }
+  }
+  return { isUnsure: all.length > 0 }
 }
 function headingBefore(node, root) {
   let found = ''
@@ -138,7 +169,7 @@ function picked() {
   // Words that are on the page more than once need the ones around them too.
   const isRepeated = map.text.indexOf(raw) !== map.text.lastIndexOf(raw)
   const near = isRepeated ? map.text.slice(Math.max(0, at - 40), at + raw.length + 40) : ''
-  return { path: root.dataset.path ?? here, raw, at, near, around: aroundOf(map, at, raw), section: headingBefore(r.startContainer, root), box: r.getBoundingClientRect() }
+  return { path: root.dataset.path ?? here, raw, at, near, ...aroundOf(map, at, raw), section: headingBefore(r.startContainer, root), box: r.getBoundingClientRect() }
 }
 
 // ---- Marks on commented words ----
@@ -148,7 +179,7 @@ function drawMarks() {
   onPage = [article, ...article.querySelectorAll('.embed')].flatMap(root => {
     const mine = comments().filter(c => c.path === (root.dataset.path ?? here) && c.raw)
     const map = mine.length ? textMap(root) : null
-    return mine.map(c => [c, spotOf(c, map)?.range]).filter(([, range]) => range)
+    return mine.map(c => [c, spotOf(c, map).range]).filter(([, range]) => range)
   })
   const marks = isWanted => new Highlight(...onPage.filter(([c]) => isWanted(c)).map(([, range]) => range))
   CSS.highlights.set('comment', marks(isOpenOne))
@@ -165,15 +196,21 @@ document.addEventListener('click', e => {
   drawTray()
   const row = tray.querySelector(`[data-k="${(hit.find(isOpenOne) ?? hit[0]).id}"]`)
   row.scrollIntoView({ block: 'nearest' })
+  row.lastChild.scrollIntoView({ block: 'nearest' })  // of a long exchange, what was said last
   row.focus({ preventScroll: true })
 })
 
 // ---- Writing one ----
 let hint, writer
+/** Puts a box below what it is about, or above it, and not over the list, which may have what it is about. */
 const place = (box, at) => {
-  box.style.left = Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 16)) + scrollX + 'px'
-  const below = at.bottom + 8 + box.offsetHeight < innerHeight
-  box.style.top = Math.max(8, below ? at.bottom + 8 : at.top - box.offsetHeight - 8) + scrollY + 'px'
+  const h = box.offsetHeight, list = tray.querySelector('.list')?.getBoundingClientRect()
+  const left = Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 16))
+  const isFree = top => top >= 8 && top + h < innerHeight && !(list && top < list.bottom && top + h > list.top && left + box.offsetWidth > list.left)
+  const below = at.bottom + 8, above = at.top - h - 8
+  const top = [below, above, ...(list ? [list.top - h - 8] : [])].find(isFree) ?? Math.max(8, below + h < innerHeight ? below : above)
+  box.style.left = left + scrollX + 'px'
+  box.style.top = top + scrollY + 'px'
 }
 const pageButton = document.getElementById('comment')
 if (pageButton) pageButton.onclick = () => write(null)
@@ -193,9 +230,8 @@ const hasWords = () => {
   const area = writer?.querySelector('textarea')
   return !!area && area.value !== area.defaultValue
 }
-/** Closes the box, for good unless its words were put aside. */
-const endWriting = isAside => {
-  if (writer && !isAside) dropAside(half().id)
+/** Closes the box. What was put aside before stays, until it is saved or thrown away. */
+const endWriting = () => {
   writer?.remove()
   writer = null
   try { sessionStorage.removeItem(WRITING) } catch {}
@@ -210,8 +246,8 @@ function closeWriter() {
       writer.querySelector('[role=alert]').textContent = 'This browser can\u2019t keep an unfinished comment. Save or cancel it first.'
       return false
     }
-    endWriting(true)
-  } else endWriting()
+  }
+  endWriting()
   return true
 }
 /** Whether a comment is being written that can't be put aside. If so, puts the cursor back in it. */
@@ -229,9 +265,19 @@ function comeBack(to) {
 }
 const WHOLE = { path: here, raw: '', at: 0, near: '', section: '' }
 const isSame = (a, b) => ['path', 'raw', 'around'].every(k => JSON.stringify(a[k]) === JSON.stringify(b[k]))
+/** Where the box for a comment goes: by its mark, which is brought into sight above the list, or else by its row. */
+function beside(id, c, room) {
+  if (!c.raw && !id) return pageButton?.getBoundingClientRect()
+  const range = editing ? null : onPage.find(([x]) => x.id === id)?.[1] ?? (c.raw && c.path === here ? spotOf(c, textMap()).range : null)
+  if (!range) return tray.querySelector(`[data-k="${id}"]`)?.getBoundingClientRect()
+  reveal(range.startContainer.parentElement)
+  const at = range.getBoundingClientRect(), end = tray.querySelector('.list')?.getBoundingClientRect().top ?? innerHeight
+  if (at.top < 46 || room(at.bottom) + 16 > end) scrollBy(0, at.top - 46)  // right under the bar
+  return range.getBoundingClientRect()
+}
 /** Opens the box for a new comment, for changing `old`, or for a reply when Claude answered it. Words put aside there before come back. */
 function write(pick, old, typed, id = newId()) {
-  const from = document.activeElement
+  const from = document.activeElement, about = old?.id
   if (isWriting()) return
   closeHint()
   hideCard()
@@ -256,13 +302,15 @@ function write(pick, old, typed, id = newId()) {
       // A changed comment is a new one, so that Claude's answer to the old words doesn't close it.
       const { answer, note: said, turns = [], ...rest } = was ?? spot
       const past = answer === undefined ? turns : [...turns, { note: said, answer }]
-      if (past.length && !now.turns) throw new Error('An older Vault Editor is running, which can\u2019t keep replies. Start a new Claude Code session, then try again.')
-      await change({ put: [{ ...rest, ...(past.length && { turns: past }), id: as, note }], remove: old ? [old.id] : [] })
+      mayKeep(now, [{ turns: past }])
+      // The reader looks once more what `follows` names, and what became of it, when nothing can come between.
+      await change({ put: [{ ...rest, ...(past.length && { turns: past }), id: as, note, ...(old && { follows: old.id }) }], remove: old ? [old.id] : [] })
     } catch (err) {
       area.readOnly = false
       problem.textContent = `Not saved. ${err.message}`
       return
     }
+    dropAside(id)
     endWriting()
     getSelection().removeAllRanges()
     comeBack(from)
@@ -270,9 +318,9 @@ function write(pick, old, typed, id = newId()) {
   writer = el('div', { id: 'write' }, area, el('div', {},
     el('button', { textContent: 'Save', title: 'Cmd+Enter', onclick: save }),
     el('button', { textContent: 'Cancel', onclick: () => { endWriting(); comeBack(from) } })), problem)
+  writer.style.top = 0  // or it makes the page longer until it has its place
   document.body.append(writer)
-  // A reply goes beside what it answers, not over it.
-  place(writer, box ?? (isReply ? tray.querySelector(`[data-k="${old.id}"]`) : old ? null : pageButton)?.getBoundingClientRect() ?? { left: innerWidth, top: innerHeight, bottom: innerHeight })
+  place(writer, box ?? beside(about, old ?? spot, h => h + writer.offsetHeight) ?? { left: innerWidth, top: innerHeight, bottom: innerHeight })
   area.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save() } }
   writer.back = () => { if (closeWriter()) comeBack(from) }
   area.focus({ preventScroll: true })
@@ -301,7 +349,7 @@ document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing || finder || outline || (card && !writer)) return
   if (writer) { e.stopPropagation(); writer.back() }
   else if (hint) closeHint()
-  else if (isOpen && !document.querySelector('.cm-search')) {
+  else if (isOpen && !editing) {  // the list is hidden then
     e.stopPropagation()
     const isIn = tray.contains(document.activeElement)
     isOpen = false
@@ -335,7 +383,17 @@ function drawTray() {
   const focused = tray.contains(document.activeElement) && document.activeElement
   const waiting = asides()
   const open = list.filter(isOpenOne), answered = list.filter(c => !isOpenOne(c)), buttons = []
-  const act = (what, removed) => change(what, removed).catch(err => tray.append(el('p', { className: 'path', role: 'alert', textContent: err.message })))
+  const say = err => tray.append(el('p', { className: 'path', role: 'alert', textContent: err.message }))
+  const act = (what, removed) => change(what, removed).catch(say)
+  const throwAway = a => {
+    dropAside(a.id)
+    undo = async () => {
+      localStorage.setItem(ASIDE + a.id, JSON.stringify(a))
+      undo = null
+      drawTray()
+    }
+    drawTray()
+  }
   if (list.length || waiting.length) {
     const said = [open.length && `${many(open.length)} for Claude`, answered.length && `${answered.length} answered`, waiting.length && `${waiting.length} unfinished`].filter(Boolean).join(', ')
     buttons.push(el('button', { className: 'main', textContent: said, title: 'Show or hide them',
@@ -343,29 +401,30 @@ function drawTray() {
       onclick: () => { isOpen = !isOpen; drawTray() } }))
   }
   if (trouble) buttons.push(el('p', { className: 'path', role: 'alert', textContent: trouble }))
-  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => act({ put: undo }) }))
+  if (undo) buttons.push(el('button', { textContent: 'Undo', title: 'Bring back what was removed', onclick: () => undo().catch(say) }))
   const map = here ? textMap() : null
-  const button = (textContent, id, onclick, title = '') => {
+  const button = (textContent, id, onclick, title = '', k = textContent) => {
     const b = el('button', { textContent, title, onclick })
-    b.dataset.k = `${textContent} ${id}`
+    b.dataset.k = `${k} ${id}`
     return b
   }
   const row = (c, said, ...buttons) => {
-    const spot = c.raw && c.path === here && !editing ? spotOf(c, map) : undefined
+    const spot = c.raw && c.path === here && !editing ? spotOf(c, map) : null
+    const moved = !spot ? '' : spot.isChanged ? 'These words have changed since.' : spot.isUnsure ? 'It isn\u2019t clear where these words are now.' : spot.range ? '' : 'These words are no longer there.'
     const li = el('li', { tabIndex: -1 },
       el('a', {
         className: 'path', href: urlOf(c.path), textContent: c.path,
         onclick: e => {
           if (c.path !== here || !c.raw) return
           e.preventDefault()
-          const at = spotOf(c, textMap())?.range.startContainer.parentElement ?? [...article.querySelectorAll('h1, h2, h3, h4')].find(h => h.textContent === c.section)
+          const at = spotOf(c, textMap()).range?.startContainer.parentElement ?? [...article.querySelectorAll('h1, h2, h3, h4')].find(h => h.textContent === c.section)
           if (!at) return
           reveal(at)
           at.scrollIntoView({ block: 'center' })
         },
       }),
       ...(c.raw ? [el('q', { textContent: short(oneLine(c.raw), 140) })] : []),
-      ...(spot === null || spot?.isChanged ? [el('span', { className: 'path', textContent: spot ? 'These words have changed since.' : 'These words are no longer there.' })] : []),
+      ...(moved ? [el('span', { className: 'path', textContent: moved })] : []),
       ...said, ...buttons)
     li.dataset.k = c.id
     return li
@@ -376,11 +435,12 @@ function drawTray() {
     ...waiting.filter(a => !list.some(c => c.id === a.old?.id)).map(a => row({ ...(a.old ?? a.pick), id: a.id },
       [note(a.typed), el('span', { className: 'path', textContent: 'Not saved yet.' })],
       button('Continue', a.id, () => write(a.pick, a.old, a.typed, a.id)),
-      button('Throw away', a.id, () => { dropAside(a.id); drawTray() }))),
+      button('Throw away', a.id, () => throwAway(a)))),
     ...[...open, ...answered].map(c => {
-      const isLeft = waiting.some(a => a.old?.id === c.id)
+      const isLeft = waiting.find(a => a.old?.id === c.id)
       return row(c, [...(c.turns ?? []).flatMap(t => [note(t.note), answer(t.answer)]), note(c.note), ...(isOpenOne(c) ? [] : [answer(c.answer)])],
-        isOpenOne(c) ? button(isLeft ? 'Continue editing' : 'Edit', c.id, () => write(null, c)) : button(isLeft ? 'Continue your reply' : 'Reply', c.id, () => write(null, c)),
+        button(isOpenOne(c) ? (isLeft ? 'Continue editing' : 'Edit') : isLeft ? 'Continue your reply' : 'Reply', c.id, () => write(null, c), '', 'write'),
+        ...(isLeft ? [button(isOpenOne(c) ? 'Throw away the edit' : 'Throw away the reply', c.id, () => throwAway(isLeft))] : []),
         isOpenOne(c) ? button('Delete', c.id, () => act({ remove: [c.id] }, [c]), c.turns ? 'Delete all of it' : '') : button('Clear', c.id, () => act({ remove: [c.id] }, [c])))
     })]
   const foot = []

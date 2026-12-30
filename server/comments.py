@@ -22,10 +22,34 @@ def checked(c):
     # The text on each side of the words, which says where they are when the page has them twice.
     if isinstance(around, list) and len(around) == 2 and all(isinstance(s, str) and len(s) <= LONGEST for s in around):
         kept['around'] = around
+    # How many letters of each side tell them from the same words elsewhere.
+    need, was = c.get('need'), c.get('was')
+    if isinstance(need, list) and len(need) == 2 and all(type(n) is int for n in need):
+        kept['need'] = need
+    # The ids it had before it was edited or replied to.
+    if isinstance(was, list) and was and all(isinstance(i, str) and len(i) <= 64 for i in was):
+        kept['was'] = was[-50:]
     # What was said before, oldest first. `note` is always what is new, so a program that doesn't know of `turns` reads that.
     if turns:
         kept['turns'] = [{'note': t['note'], 'answer': t['answer']} for t in turns]
     return {**kept, 'answer': c['answer'][:LONGEST]} if isinstance(c.get('answer'), str) else kept
+
+
+def following(c, before, found):
+    """`c` as the next words in the exchange that the comment with the id `before` is in, and that comment as it is now.
+
+    It may have been answered, or edited in another tab, since the page read it. Nothing anyone said gets lost."""
+    now = next((x for x in found if x['id'] == before), None) or next((x for x in found if before in x.get('was', [])), None)
+    if not now:
+        return {**c, 'was': [*c.get('was', []), before][-50:]}, None
+    if (now['id'], now['note']) == (c['id'], c['note']):
+        return now, now  # it was sent twice
+    turns, note = now.get('turns', []), c['note']
+    if 'answer' in now:
+        turns = [*turns, {'note': now['note'], 'answer': now['answer']}]
+    elif now['id'] not in (before, c['id']) and now['note'] != note:
+        note = f'{now["note"]}\n\n{note}'
+    return checked({**c, 'note': note, 'turns': turns, 'was': [*now.get('was', []), now['id']]}), now
 
 
 class Comments:
@@ -49,7 +73,7 @@ class Comments:
         return {'comments': found, 'version': version(json.dumps(found).encode())[:16], 'turns': True}
 
     def change(self, asked):
-        """Add or put back comments (`put`), take some away (`remove`: ids), or say what was done (`answers`: id and answer).
+        """Add or put back comments (`put`, where `follows` is the id of the one it edits or replies to), take some away (`remove`: ids), or say what was done (`answers`: id and answer).
 
         Gives all of them, and the ids that weren't there to answer. A comment that is edited or
         replied to gets a new id, so an answer to its old words never closes the new ones, and Claude hears of it."""
@@ -57,12 +81,16 @@ class Comments:
         if not all(isinstance(x, list) for x in (put, remove, answers)) or not all(
                 isinstance(a, dict) and isinstance(a.get('id'), str) and isinstance(a.get('answer'), str) for a in answers):
             raise Refused(400, 'That wasn\u2019t a change to the comments.')
-        put = [checked(c) for c in put]
+        put = [(checked(c), c.get('follows')) for c in put]
         os.makedirs(os.path.dirname(self.file), mode=0o700, exist_ok=True)
         with open(self.file + '.lock', 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            new = {c['id'] for c in put}
-            found = [c for c in self.read() if c['id'] not in remove and c['id'] not in new] + put
+            found = self.read()
+            for c, before in put:
+                c, old = following(c, before, found) if isinstance(before, str) and before else (c, None)
+                found = [x for x in found if x is not old and x['id'] != c['id']] + [c]
+            new = {c['id'] for c, _ in put}
+            found = [c for c in found if c['id'] in new or c['id'] not in remove]
             if len(found) > MOST:
                 raise Refused(413, f'There is room for {MOST} comments. Clear some first.')
             by_id = {c['id']: c for c in found}
