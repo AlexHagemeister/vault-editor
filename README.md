@@ -182,6 +182,8 @@ Read through what Claude wrote and mark it up, like a shared doc:
 
 Claude reads your comments, makes the changes, and answers each one on the page. Not there yet? Reply, and tell Claude to look again.
 
+Claude Code may ask for your OK the first time Claude reads or answers comments.
+
 </td>
 </tr>
 </table>
