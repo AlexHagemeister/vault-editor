@@ -22,10 +22,11 @@ test('everything else is left alone', () => {
 })
 
 const AT = 'http://localhost:8795/v/'
-type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[]; isUp: boolean }
+type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[]; isUp: boolean; root?: string }
 function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
   const seen: Ran = { ran: [], toasts: [], posted: [], comments: [], isUp }
-  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.start', (_: any, e: any) => (seen.root ??= e.cwd, { cwd: e.cwd }))
+  on('session.root', () => ({ value: seen.root }))
   on('http.fetch', (_: any, e: any) => {
     if (!seen.isUp) throw new Error('refused')
     if (e.url.endsWith('_comments')) {
@@ -36,7 +37,7 @@ function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
   on('process.run', (_: any, e: any) => (seen.ran.push(e.argv.slice(2).join(' ')),
-    { value: { exitCode, stdout: JSON.stringify({ at: 'garden', url: AT }), stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
+    { value: { exitCode, stdout: JSON.stringify(e.argv.at(-1) === '/spare' ? { at: '', url: 'http://localhost:8795/spare/' } : { at: 'garden', url: AT }), stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('ui.toast', (_: any, e: any) => (seen.toasts.push(e.text), { value: undefined }))
   on('ui.render', { component: 'AssistantMessage' }, ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
@@ -121,4 +122,18 @@ test('a reader that came back is used at once', async ($, on) => {
   seen.comments = [{ id: '1', path: 'a.md', note: 'x' }]
   const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
   expect(read.result).toContain('the comments')
+})
+
+test('links follow a session that the app moves to another folder', async ($, on) => {
+  mock.clock(on)
+  const seen = world(on)
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  await $.session.start({ cwd: '/spare', surface: null, isInteractive: false })
+  await new Promise(done => setTimeout(done, 100))
+  seen.root = '/v/garden'
+  await $.prompt.submit({ text: 'hi' } as never)
+  const ui = await $.ui.mount({ plugin: 'vault-editor', component: 'AssistantMessage', requestId: 'm', surface: 'desktop', props: { text: '[t](t.md)', isFirstOfReply: true } } as never)
+  expect((await ui.find({ type: 'Text' }))?.text).toBe(`[t](${AT}garden/t.md)`)
+  await ui.unmount()
+  expect(seen.ran).toEqual(['open /spare', 'open /v/garden'])
 })

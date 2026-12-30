@@ -46,9 +46,25 @@ async function answers($: EngineInterface, url: string): Promise<boolean> {
 
 /** How often it may still try to start the reader, and whether this is a folder that never opens. */
 type Tries = { left: number; isNever?: true }
+type Here = { cwd: string; tries: Tries }
+
+/**
+ * Forget the folder when the session has moved to another. The desktop app starts Claude Code in a folder of its own
+ * and moves it to the chat's folder later, without another session.start.
+ */
+async function follow($: EngineInterface, here: Here): Promise<void> {
+  const root = await $.session.root()
+  if (root === here.cwd) return
+  here.cwd = root
+  here.tries = { left: TRIES }
+  await update($, isUp, () => false)
+  await update($, folder, () => null)
+}
 
 /** Ask the reader whether it is up, and open the session's folder in it (which starts it) when it isn't. */
-async function check($: EngineInterface, cwd: string, tries: Tries): Promise<void> {
+async function check($: EngineInterface, here: Here): Promise<void> {
+  await follow($, here)
+  const { cwd, tries } = here
   const at = await read($, folder)
   let up = at !== null && (await answers($, at.url))
   if (!up && tries.left > 0) {
@@ -62,6 +78,7 @@ async function check($: EngineInterface, cwd: string, tries: Tries): Promise<voi
       }
       if (r.exitCode !== 0) throw new Error(r.stderr.trim())
       const opened = JSON.parse(r.stdout) as { at: string; url: string }
+      if (here.cwd !== cwd) return // it moved on meanwhile, and that check has the say
       await update($, folder, () => ({ at: opened.at, url: opened.url }))
       up = await answers($, opened.url)
     } catch (err) {
@@ -94,12 +111,13 @@ async function comments($: EngineInterface, url: string): Promise<{ open: Commen
 }
 
 /** The session's folder in the reader, which is started again if it isn't up. Throws what to tell the model. */
-async function ready($: EngineInterface, here: { cwd: string; tries: Tries }): Promise<{ at: string; url: string }> {
+async function ready($: EngineInterface, here: Here): Promise<{ at: string; url: string }> {
+  if ((await $.session.root()) !== here.cwd) await check($, here)
   const now = await read($, folder)
   if (now !== null && (await answers($, now.url))) return now
   if (here.tries.isNever) throw new Error('Vault Editor doesn\u2019t open this folder, such as the home folder, so it has no comments. Start the session in the notes\u2019 own folder.')
   here.tries.left = Math.max(here.tries.left, 1)
-  await check($, here.cwd, here.tries)
+  await check($, here)
   const at = await read($, folder)
   if (at !== null && (await read($, isUp))) return at
   throw new Error('Vault Editor\u2019s page reader isn\u2019t running for this folder, so the comments can\u2019t be reached. There may be some. Its README says how to see why.')
@@ -111,13 +129,13 @@ const AFTER = 'Do what each comment asks. Then call answer_comments with what yo
 export const register: Register = on => {
   // Which open comments this session has been told about.
   const told = new Set<string>()
-  const here: { cwd: string; tries: Tries } = { cwd: '', tries: { left: TRIES } }
+  const here: Here = { cwd: '', tries: { left: TRIES } }
   const said = (err: unknown): { deny: string } => ({ deny: err instanceof Error ? err.message : String(err) })
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     here.cwd = e.cwd
-    void check($, here.cwd, here.tries)
-    $.clock.every(CHECK_MS, () => void check($, here.cwd, here.tries))
+    void check($, here)
+    $.clock.every(CHECK_MS, () => void check($, here))
     await $.tool.register({
       name: 'read_comments',
       description: 'Reads the comments the user left on markdown pages in Vault Editor, the page reader beside this chat. Call it when they ask you to look at their comments, notes or feedback on a page, in any words ("take a look at what I said").',
@@ -169,6 +187,7 @@ export const register: Register = on => {
     if (e.command || e.isMeta) return next(e)
     let note = ''
     try {
+      if ((await $.session.root()) !== here.cwd) await check($, here)
       const at = (await read($, isUp)) ? await read($, folder) : null
       const open = at === null ? [] : (await comments($, at.url)).open
       if (open.some(c => !told.has(c.id))) {
@@ -187,7 +206,10 @@ export const register: Register = on => {
     // A phone can't reach this computer's reader.
     if (e.surface === 'mobile' || !/\.(md|markdown)\b|\[\[/i.test(e.props.text)) return next(e)
     const at = await read($, folder)
-    if (at === null || !(await read($, isUp))) return next(e)
+    const up = await read($, isUp)
+    // A drawing can't write state, so the look at the new folder starts after it, and draws this again.
+    if ((await $.session.root()) !== here.cwd) return $.clock.after(0, () => void check($, here)), next(e)
+    if (at === null || !up) return next(e)
     const parts = cut(e.props.text)
     const asks = parts.flatMap(p => (typeof p === 'string' ? [] : [p.ask]))
     if (!asks.length) return next(e)
