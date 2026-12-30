@@ -37,6 +37,7 @@ const IN_LINE = /\{(?:ref|numref|eq|doc|download|button|term|abbr|abbreviation|m
 const CODE_IN_LINE = /(\{[\w:-]+\})?(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g
 const ITEM = /^ {0,3}(?:(?:[-*+]|\d+[.)])[ \t]|\[\^)/
 const UNREAD = /^(?:([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*)(?:[^]*?\n[ \t>]*\2[`~]*[ \t]*$|[^]*)|[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:<!--(?:[^]*?-->|[^]*)|%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$))/gm
+const LABELED_FORMULA = /^ {0,3}\$\$[^$]{1,5000}?\$\$[ \t]*\([^\s()]{1,200}\)[ \t]*$/gm
 /** What a page has of MyST, by the same steps as is_myst in myst.py: 'blocks', only 'words', or ''. */
 function isMyst(text) {
   if (!MAYBE.test(text)) return ''
@@ -440,9 +441,11 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
   const extra = []
   const isIn = (pos, what) => { for (let n = tree.resolveInner(pos, 1); n; n = n.parent) if (what.test(n.name)) return true }
   if (front) extra.push({ from: 0, to: front.length, kind: 'details' })
+  // One with a label after it is part of a paragraph, and the $$ at its end doesn't start another.
+  const plain = isMyst ? text.replace(LABELED_FORMULA, m => ' '.repeat(m.length)) : text
   for (const [kind, pattern] of [['formula', /^[ \t]*\$\$[^$]{1,5000}?\$\$[ \t]*$/gm], ['hidden', /^[ \t]*%%(?:[^%]|%(?!%)){0,50000}?%%[ \t]*$/gm]]) {
     if (!text.includes(kind === 'formula' ? '$$' : '%%')) continue
-    for (const m of text.matchAll(pattern)) {
+    for (const m of plain.matchAll(pattern)) {
       const from = m.index + /^\s*/.exec(m[0])[0].length
       if (from >= front.length && !isIn(from, /Code|HTMLBlock|Blockquote|Table/)) extra.push({ from, to: m.index + m[0].length, kind })
     }
@@ -775,6 +778,17 @@ async function offerPages(cx) {
   return { from: typed.from + 2, options, filter: false }
 }
 
+/** How much two texts share at their start and at their end. An emoji is two halves here, and is never cut between them. */
+function sharedEnds(a, b) {
+  const most = Math.min(a.length, b.length)
+  let same = 0, end = 0
+  while (same < most && a[same] === b[same]) same++
+  if (/[\uD800-\uDBFF]/.test(a[same - 1] ?? '')) same--
+  while (end < most - same && a.at(-1 - end) === b.at(-1 - end)) end++
+  if (end && /[\uDC00-\uDFFF]/.test(a.at(-end))) end--
+  return [same, end]
+}
+
 /**
  * The box. `draw` asks the reader for pieces, `changed` hears when the text does, and `panel` is where the search goes.
  * `above` is the space under what comes before the box. Has the few things editor.js needs of it.
@@ -1035,10 +1049,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     /** New text for the box, which undo takes back in one step. */
     replace(text, spec = { userEvent: 'input' }) {
       const was = this.value
-      let from = 0, end = 0
-      const most = Math.min(was.length, text.length)
-      while (from < most && was[from] === text[from]) from++
-      while (end < most - from && was.at(-1 - end) === text.at(-1 - end)) end++
+      const [from, end] = sharedEnds(was, text)
       view.dispatch({ changes: { from, to: was.length - end, insert: text.slice(from, text.length - end) }, ...spec })
     },
     /** What changed in the file, put in around what was typed: [first line, line after the last, new lines], in order. `text` is what
@@ -1051,10 +1062,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
         // The last line has nothing after it, so there the line break before goes along.
         if (to > doc.length) [from, to, insert] = [Math.max(0, from - 1), doc.length, (from ? '\n' + insert : insert).slice(0, -1)]
         // Only the letters that differ, so that the cursor and the undo steps keep their place within a line too.
-        const was = doc.sliceString(from, to), most = Math.min(was.length, insert.length)
-        let same = 0, end = 0
-        while (same < most && was[same] === insert[same]) same++
-        while (end < most - same && was.at(-1 - end) === insert.at(-1 - end)) end++
+        const [same, end] = sharedEnds(doc.sliceString(from, to), insert)
         return { from: from + same, to: to - end, insert: insert.slice(same, insert.length - end) }
       }))
       const next = set.apply(doc)

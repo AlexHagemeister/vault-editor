@@ -44,6 +44,8 @@ Works on macOS and Linux, with Python 3.9 or later. There is nothing else to set
 /plugin install vault-editor@vault-editor
 ```
 
+**Turn on updates.** They are off by default. In a terminal session, type `/plugin`, go to Marketplaces, choose `vault-editor`, and turn on auto-update.
+
 </details>
 
 <details>
@@ -60,9 +62,20 @@ If someone gave you this page and asked you to install the plugin:
    ```
 
 3. Run `"${CLAUDE_CODE_EXECPATH:-claude}" plugin list`. It should show `vault-editor@vault-editor` as enabled. If a step failed, show them the error.
-4. Tell them it is installed, and that it starts working in their next new session. There, they can click any markdown file you mention.
+4. Make sure they get updates. Claude Code leaves automatic updates off for plugins from outside Anthropic, so ask them: *Turn on automatic updates for Vault Editor? I'd recommend it: fixes come often.* If they say yes, open their user settings (`~/.claude/settings.json`, or the one in `$CLAUDE_CONFIG_DIR`), and add `"autoUpdate": true` to the entry that step 2 made. Change nothing else in the file.
 
-To update it later, run `"${CLAUDE_CODE_EXECPATH:-claude}" plugin update vault-editor@vault-editor`.
+   ```json
+   "extraKnownMarketplaces": {
+     "vault-editor": {
+       "source": { "source": "github", "repo": "AlexHagemeister/vault-editor" },
+       "autoUpdate": true
+     }
+   }
+   ```
+
+5. Tell them it is installed, that it starts working in their next new session, and whether it updates itself. There, they can click any markdown file you mention.
+
+To update it by hand, run `"${CLAUDE_CODE_EXECPATH:-claude}" plugin update vault-editor@vault-editor`.
 
 </details>
 
@@ -101,9 +114,9 @@ Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor 
 
 **It reads MyST too,** the markdown of Jupyter Book and Curvenote. Figures, tables, notes, tabs, cards and cross-references are drawn while you read and while you edit.
 
-Figures and tables get their numbers, and "see Figure 3" takes you to Figure 3.
+Figures and tables get their numbers, and "see Figure 3" takes you to Figure 3, on this page or another.
 
-It doesn't run code or build bibliographies.
+It doesn't run code or build bibliographies. A link to a notebook or a video says what it is, but doesn't open it.
 
 </td>
 <td width="50%" valign="top">
@@ -167,7 +180,7 @@ Read through what Claude wrote and mark it up, like a shared doc:
 2. Do that on as many pages as you like.
 3. Tell Claude in chat: *take a look at what I said.*
 
-Claude reads your comments, makes the changes, and answers each one on the page.
+Claude reads your comments, makes the changes, and answers each one on the page. Not there yet? Reply, and tell Claude to look again.
 
 </td>
 </tr>
@@ -198,7 +211,7 @@ It works in terminal sessions too. There, pages open in your browser.
 - When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
 - It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
 - It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
-- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes stay in your browser.
+- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes and unfinished comments stay in your browser.
 
 </details>
 
