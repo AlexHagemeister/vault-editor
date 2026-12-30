@@ -169,6 +169,45 @@ class Pages(unittest.TestCase):
         for t in ('pa%00.md', 'p/tmp/a%00.md', 'wa%00'):
             self.assertIsNone(self.f.from_chat(t[1:], t[0] == 'w', ''), t)
 
+    def test_other_spellings_of_a_name(self):
+        """Many disks answer to other letters than a name has. What is shown, and what is locked, goes by the name on the disk."""
+        write(self.root, {'archives/x.md': 'old', 'archives/p.png': 'x', 'own/stra\u00dfe/x.md': 'old', 'node_modules/m/p.png': 'x', 'venv/d.pdf': 'x', 'worktrees/w.md': 'x', 'fine/one.md': 'old', 'fine/d.pdf': 'x', '.secrets/x.md': 'x',
+                          '.vault-editor.json': '{"readOnly": ["archives"]}', 'own/.vault-editor.json': '{"readOnly": ["stra\u00dfe"]}'})
+        if not os.path.exists(self.root + '/ARCHIVE\u017f'):
+            self.skipTest('this disk tells these letters apart')
+        ask = lambda path: self.f.from_chat(self.root + '/' + path, False, '')
+        for scanned in (False, True):
+            self.f = vault.Folder('n', self.root)
+            if scanned:
+                self.f.scan(0)
+            for path in ('NODE_MODULES/m/README.md', 'node_module\u017f/m/README.md', 'node_module\u017f/m/p.png', 'VENV/d.pdf', 'WorkTree\u017f/w.md', '.SECRETS/x.md', '.\u017fecrets/x.md', '.GIT/x.md', '.Private/p.md'):
+                self.assertIsNone(self.f.at(path), path)
+                self.assertIsNone(self.f.at(path[:-3]), path)
+                self.assertIsNone(ask(path), path)
+                self.assertNotIn('/n/', self.body(f'[x]({path}) ![x]({path}) [[{path}]]'), path)
+            for path, real in {'ARCHIVES/x.md': 'archives/x.md', 'archive\u017f/x.md': 'archives/x.md', 'archive\u017f/x': 'archives/x.md', 'own/STRASSE/x.md': 'own/stra\u00dfe/x.md', 'own/strasse/X.MD': 'own/stra\u00dfe/x.md'}.items():
+                self.assertEqual(self.f.at(path), real)
+                self.assertEqual(ask(path if path.lower().endswith('.md') else path + '.md'), self.f.url(real))
+                self.refused(403, self.f.source, self.f.at(path))
+                self.refused(403, self.f.save, self.f.at(path), 'new', vault.version(b'old'))
+                self.assertTrue(self.f.locked(path), path)  # also when the name wasn't looked up
+            self.assertEqual((self.f.at('\ufb01ne/ONE.md'), self.f.at('\ufb01ne/d.PDF'), self.f.at('archive\u017f/P.png')), ('fine/one.md', 'fine/d.pdf', 'archives/p.png'))
+            self.f.save(self.f.at('\ufb01ne/one.md'), 'old', vault.version(b'old'))
+        # The settings may have the other spelling.
+        write(self.root, {'.vault-editor.json': '{"readOnly": ["Archive\u017f"]}'})
+        self.assertTrue(self.f.locked('archives/x.md'))
+        self.assertEqual(pathlib.Path(self.root, 'archives/x.md').read_text(), 'old')
+
+    def test_names_that_only_capitals_tell_apart(self):
+        write(self.root, {'Two.md': 'a', 'keep/x.md': 'k', '.vault-editor.json': '{"readOnly": ["keep"]}'})
+        if os.path.exists(self.root + '/two.md'):
+            self.skipTest('this disk takes them for one')
+        write(self.root, {'two.md': 'b', 'KEEP/x.md': 'K'})
+        for scanned in (False, True):
+            self.assertEqual([self.f.at(p) for p in ('Two.md', 'two.md', 'TWO.md', 'KEEP/x.md')], ['Two.md', 'two.md', None, 'KEEP/x.md'])
+            self.f.scan(0)
+        self.assertTrue(self.f.locked('keep/x.md'))
+
     def test_links_from_chat(self):
         ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
         for t, at in (('phome/house.md', ''), ('phouse.md:12', 'home'), ('p../home/house.md', 'papers'), ('phome/house.md', 'papers'),

@@ -64,6 +64,11 @@ def alike(path):
     return unicodedata.normalize('NFC', path).lower()
 
 
+def folded(path):
+    """A path with every letter that some disk takes for another made one: capitals, but also a long s and an s, or \ufb01 and fi."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFD', path).casefold())
+
+
 def stem(path):
     return alike(bare(os.path.basename(path.strip())))
 
@@ -124,7 +129,7 @@ def read(path):
 
 def same(path):
     """A path on disk as it is compared, with links on disk followed."""
-    return alike(os.path.realpath(path))
+    return folded(os.path.realpath(path))
 
 
 def settings_lock(at, page):
@@ -200,6 +205,7 @@ class Folder:
     def __init__(self, name, root):
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
+        self.listed = set()  # the paths of the files that may be shown, as the disk has them
         self.lock = threading.Lock()
         self.listings = 0  # goes up when a file comes or goes, since links may then lead elsewhere
         self.inside = {}  # for each page, the files it was last drawn from and how they were then
@@ -214,7 +220,7 @@ class Folder:
         with self.lock:
             if time.time() - self.scanned < age:
                 return
-            names, docs, loose = {}, {}, []
+            names, docs, loose, listed = {}, {}, [], set()
             for d, subs, files in os.walk(self.root):
                 subs[:] = [s for s in subs if s == '.claude' or not (s.startswith('.') or s in SKIP)]
                 for n in files:
@@ -232,6 +238,7 @@ class Folder:
                             old = self._docs.get(rel)
                             docs[rel] = old if old and old.stamp == s.st_mtime else Doc(full, rel, s.st_mtime)
                         names.setdefault(stem(rel), []).append(rel)
+                        listed.add(rel)
                     except OSError:
                         pass  # gone since it was listed
             self.listings += names != self.names
@@ -239,28 +246,47 @@ class Folder:
                 docs = self._docs  # so that `labels` can tell that nothing changed
             if loose != self.loose:
                 self.loose = loose
-            self.names, self._docs, self.scanned = names, docs, time.time()
+            self.names, self._docs, self.listed, self.scanned = names, docs, listed, time.time()
 
     def docs(self):
         self.scan()
         return self._docs
 
     def at_path(self, path):
-        """The file at a path from the root, or None if it isn't there or may not be shown."""
+        """The file at a path from the root, spelled as on disk, or None if it isn't there or may not be shown."""
         if '\0' in path:  # no file has it in its name, and newer Pythons fail on it
             return None
         for end in ('', '.md'):
             full = os.path.realpath(self.full(path + end))
             rel = os.path.relpath(full, self.root)
-            if os.path.isfile(full) and not rel.startswith('..') and allowed(rel):
-                return rel
+            if not rel.startswith('..') and allowed(rel) and os.path.isfile(full):
+                # Many disks answer to other letters too. What may be shown or edited goes by the name the file really has.
+                rel = self.on_disk(rel)
+                return rel if rel and allowed(rel) else None
         return None
+
+    def on_disk(self, rel):
+        """The path of a file that is there, spelled as the disk has it, or None if that can't be told."""
+        if rel in self.listed:
+            return rel
+        at = ''
+        for part in rel.split('/'):
+            here = self.full(at)
+            try:
+                names = os.listdir(here)
+                if part not in names:
+                    part = next(n for n in names if folded(n) == folded(part) and os.path.samefile(os.path.join(here, n), os.path.join(here, part)))
+            except (OSError, StopIteration):
+                return None
+            at = os.path.join(at, part)
+        return at
 
     def resolve(self, target, page='', is_wiki=False):
         """The file a link on `page` names, or None. A [[name]] is a file at the top first; a [path](name) starts beside the page."""
         t = U.unquote(target).split('#')[0].strip()
         if not t:
             return page or None
+        self.scan(30)
         tail = ''
         if is_wiki and '/' not in t:
             at_top = self.at(t)
@@ -272,12 +298,11 @@ class Folder:
             found = (self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t))) if t.startswith('.') else None
                      ) or self.at_path(t.lstrip('/')) or self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t)))
             if found:
-                return self.as_named(found)
+                return found
         elif not is_wiki and os.path.splitext(t)[1]:
             beside = self.at_path(os.path.join(os.path.dirname(page), t))
             if beside:
                 return beside
-        self.scan(30)
         same_name = [p for p in self.names.get(stem(t), []) if ('/' + alike(bare(p))).endswith(tail)]
         # As in Obsidian: the nearest one below the page's own folder, or else the one nearest the top.
         beside = os.path.dirname(page) + '/'
@@ -375,14 +400,9 @@ class Folder:
         return None
 
     def at(self, path):
-        """The file at a path, as at_path gives it, spelled as on disk."""
-        rel = self.at_path(path)
-        return rel and self.as_named(rel)
-
-    def as_named(self, rel):
-        """A path the way the disk spells it. Some disks answer to any capitals."""
+        """What at_path gives, for a path from outside. The files are listed first, which makes that quick."""
         self.scan(30)
-        return next((p for p in self.names.get(stem(rel), []) if alike(p) == alike(rel)), rel)
+        return self.at_path(path)
 
     def from_chat(self, target, is_wiki, at):
         """The address of the page a link in a chat message names, or None. `at` is where the session is in this folder."""
