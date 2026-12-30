@@ -133,7 +133,7 @@ async function startEditing() {
   hideCard()
   closeWriter()
   // `file` is the text in the file as we know it, and `version` says which one that is.
-  let file = opened.text, version = opened.version, busy = false, apart = null
+  let file = opened.text, version = opened.version, busy = false
   const isDraft = draft && draft.text !== opened.text, text = isDraft ? draft.text : opened.text
   const note = el('div', { className: 'note', role: 'status' }), panel = el('div')
   const save = el('button', { textContent: 'Save', title: keys('S'), onclick: () => put() })
@@ -146,9 +146,8 @@ async function startEditing() {
   const changed = () => {
     if (!isChanged()) theirs.remove()  // there is nothing left to choose between
     if (canGo || !isChanged()) mention('')
-    // Undo went past a join. Saving now would take out what someone else wrote, so this stays up.
-    if (area.value === apart) say('That took out what had changed in the file. Saving takes it out of the file too.')
     keepDraft()
+    if (!isChanged()) look().catch(() => {})  // the file may have changed while there was something to save
   }
   // The page's name and the title above its text stay where they are, and so do the links under it.
   const title = article.querySelector(':scope > h1:not([id])'), box = el('div', { id: 'editor' })
@@ -219,17 +218,18 @@ async function startEditing() {
           now = await send('/_save', { text: joined?.text ?? sent, was: joined?.version ?? version })
         } catch (err) {
           if (err.status !== 409 || tries > 2) throw err
-          joined = await join()  // again from what was typed, if the file has changed once more
+          // Again from what was typed, if the file has changed once more. When it can't be joined, for whatever reason, the person is asked.
+          joined = await join().catch(() => { throw err })
         }
       }
       file = joined?.text ?? sent
       version = now.version
-      apart = joined?.changes.length ? sent : null
-      if (apart !== null) await area.join(joined.changes, file)
+      const isJoined = !!joined?.changes.length
+      if (isJoined) await area.join(joined.changes, file)
       unlock()
       keepDraft()
       theirs.remove()
-      if (apart !== null) return mention(`Saved, together with what changed in the file meanwhile. ${keys('Z')} takes that out again.`)
+      if (isJoined) return mention('Saved, together with what changed in the file meanwhile.')
       mention('Saved.')
       fading = setTimeout(() => note.classList.add('gone'), 2000)
       return true
@@ -310,10 +310,9 @@ async function startEditing() {
     if (busy) return
     const known = version, now = await ask('/_source' + pathUrl(here))
     // A save may have finished in the meantime, and then this answer is the older one.
-    if (busy || version !== known || now.version === version || now.version === told) return
+    if (busy || version !== known || now.version === version || (now.version === told && isChanged())) return
     told = now.version
     if (isChanged()) return meet('This file changed while you were editing.', () => mention('This file changed too, in another place. Save keeps both.'))
-    apart = null
     file = now.text  // first, or the new text would be taken for typing
     version = now.version
     area.value = file

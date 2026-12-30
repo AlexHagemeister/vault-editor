@@ -140,11 +140,12 @@ def pieces(lines):
             continue
         if fences:
             of[n], last = now, n
-            if fence and not fence[2].strip():
-                ends = [d for d, f in enumerate(fences) if fence[1].startswith(f)]
-                if ends:
-                    del fences[ends[-1]:]
-            elif fence and fences[-1][0] == ':':
+            # In code nothing else counts than its own end, which has nothing before it or after it.
+            top = len(fences) - 1
+            end = next((d for d in range(top, -1 if fences[top][0] == ':' else top - 1, -1) if re.match(rf'\s*{fences[d]}{fences[d][0]}*\s*$', line)), None)
+            if end is not None:
+                del fences[end:]
+            elif fence and fences[-1][0] == ':' and (fence[2].strip() or fence[1][0] != ':'):
                 fences.append(fence[1])
             continue
         if not line.strip():

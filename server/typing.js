@@ -1042,7 +1042,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       view.dispatch({ changes: { from, to: was.length - end, insert: text.slice(from, text.length - end) }, ...spec })
     },
     /** What changed in the file, put in around what was typed: [first line, line after the last, new lines], in order. `text` is what
-     * comes out. The cursor and what is on screen stay where they are, and undo takes it all back in one step. */
+     * comes out. The cursor and what is on screen stay where they are. Undo takes back only what was typed, as with `value`. */
     async join(changes, text) {
       const { doc } = view.state, start = n => (n < doc.lines ? doc.line(n + 1).from : doc.length + 1)
       const set = view.state.changes(changes.map(([a, b, lines]) => {
@@ -1051,7 +1051,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
         return to <= doc.length ? { from, to, insert } : { from: Math.max(0, from - 1), to: doc.length, insert: (from ? '\n' + insert : insert).slice(0, -1) }
       }))
       const next = set.apply(doc)
-      if (next.toString() !== text) return this.replace(text)  // the box must have what was saved
+      if (next.toString() !== text) { this.value = text; return }  // the box must have what was saved
       const at = this.heightOf(this.cursor) === null ? this.top : this.cursor, y = this.heightOf(at)
       const moved = at => {  // with its line, also when new lines come right before that
         const { from, number } = doc.lineAt(at), isNew = changes.some(([a, b]) => a < number && number <= b)
@@ -1059,7 +1059,7 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
         return Math.min(line.to, line.from + at - from)
       }
       const { anchor, head } = view.state.selection.main
-      const spec = { changes: set, selection: { anchor: moved(anchor), head: moved(head) }, userEvent: 'input' }
+      const spec = { changes: set, selection: { anchor: moved(anchor), head: moved(head) }, annotations: Transaction.addToHistory.of(false) }
       if (!plain) {  // drawn first, or the page would jump when it is
         const after = view.state.update(spec).state
         if (isWanting(after)) await fetchPieces(after.field(looks).wanted).catch(() => {})

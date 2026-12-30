@@ -648,6 +648,8 @@ class Joining(unittest.TestCase):
                 ('```\na\n\nb\n\nc\n```', '```\nA\n\nb\n\nc\n```', '```\na\n\nb\n\nC\n```'),
                 ('~~~\na\n\n- b\n\nc\n~~~', '~~~\nA\n\n- b\n\nc\n~~~', '~~~\na\n\n- b\n\nC\n~~~'),
                 (':::{note}\na\n\n:::{tip}\nb\n:::\n\nc\n:::', ':::{note}\nA\n\n:::{tip}\nb\n:::\n\nc\n:::', ':::{note}\na\n\n:::{tip}\nb\n:::\n\nC\n:::'),
+                ('```\na\n\n- ```\n\nb\n```', '```\nA\n\n- ```\n\nb\n```', '```\na\n\n- ```\n\nB\n```'),  # what doesn't end it
+                (':::{note}\na\n\n```\n:::\n```\n\nb\n:::', ':::{note}\nA\n\n```\n:::\n```\n\nb\n:::', ':::{note}\na\n\n```\n:::\n```\n\nB\n:::'),
                 ('$$\na\n\nb\n\nc\n$$', '$$\nA\n\nb\n\nc\n$$', '$$\na\n\nb\n\nC\n$$'),
                 ('<!--\na\n\nb\n\nc\n-->', '<!--\nA\n\nb\n\nc\n-->', '<!--\na\n\nb\n\nC\n-->'),
                 ('a\n\nb\n\nc\n\nd', '```\n\na\n\nb\n\nc\n\nd', 'a\n\nb\n\nC\n\nd'),  # a fence that opens around the other change
