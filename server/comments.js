@@ -120,9 +120,9 @@ function spotOf(c, map) {
   let found = all.filter(i => sidesThatFit(i) === 2)
   if (!found.length) {
     // What stands between the two sides now. This comes before other copies of the words, which may only mention the old ones.
-    const side = part => [part(12), part(2000)].find(s => (s.length > 7 || s.includes(EDGE)) && count(text, s) === 1)
+    const side = part => [part(12), part(2000)].find(s => s === EDGE || ((s.length > 7 || s.includes(EDGE)) && count(text, s) === 1))
     const left = side(n => before.slice(-Math.max(n, need[0]))), right = side(n => after.slice(0, Math.max(n, need[1])))
-    const from = left && right ? text.indexOf(left) + left.length : 0, to = from && text.indexOf(right)
+    const from = left && right ? text.indexOf(left) + left.length : 0, to = from && text.lastIndexOf(right)
     if (from && to === from) return { isUnsure: all.length > 0 }  // they were taken out
     // A row that is taken out leaves one side as it was, so one is enough only for words that had no others like them.
     if (!need[0]) found = all.filter(sidesThatFit)

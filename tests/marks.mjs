@@ -84,6 +84,8 @@ const CASES = [
   ['the only word', '[x]', '[x]', '[x]'],
   ['the last words, and more after them', 'One two three, and [four]', 'One two three, and four/Five', 'One two three, and [four]/Five'],
   ['more words at the very end', 'One two three, and [four]', 'One two three, and four or five', '~One two three, and [four or five]'],
+  ['the last word is another one', 'It costs us [400]', 'It costs us 450', '~It costs us [450]'],
+  ['the first word is another one', '[Robert] leads the walk.', 'Rob leads the walk.', '~[Rob] leads the walk.'],
   ['an empty page', TRIP, '', 'gone'],
 ]
 for (const [what, was, now, marked, how] of CASES) {
