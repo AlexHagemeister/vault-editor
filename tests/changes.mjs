@@ -7,8 +7,8 @@ import { test } from 'node:test'
 // The part of changes.js that takes a page apart and compares.
 const all = readFileSync(new URL('../server/changes.js', import.meta.url), 'utf8')
 const from = (a, b) => all.slice(all.indexOf(a), all.indexOf(b))
-const { piecesOf, compare, asSeen, withSave, wordChanges, differences } = new Function('base',
-  from('const PIECE', '// ---- The marks') + 'return { piecesOf, compare, asSeen, withSave, wordChanges, differences }')('/v')
+const { piecesOf, compare, asSeen, asDrawnNow, withSave, wordChanges, differences } = new Function('base',
+  from('const PIECE', '// ---- The marks') + 'return { piecesOf, compare, asSeen, asDrawnNow, withSave, wordChanges, differences }')('/v')
 const page = s => s.split('/').filter(Boolean).map(text => ({ look: text, text, tag: 'p', links: '' }))
 const words = some => some.map(p => p.text).join('/')
 /** What is marked: +new, -gone, >moved, and old=new for a change. */
@@ -130,4 +130,24 @@ test('the words that came and went are told apart', () => {
   assert.deepEqual(gone.map(([a, b]) => was.text.slice(a, b)), ['old'])
   assert.deepEqual(places.map(x => [now.raw.slice(x.from, x.to), x.isNew]), [['not', true], ['older', true]])
   assert.deepEqual(wordChanges(now, was).places.map(x => [was.raw.slice(x.from, x.to), x.isNew]), [['delete', false], ['old', true]])
+})
+test('when pages are drawn another way, only other words and links are news', () => {
+  const now = drawn(['# One\n\nTwo **2** [a](b)\n\n- three\n- three\n\nfour\n'])[0], was = drawn(['# One\n\nTwo **2** [a](b)\n\n- three\n- three\n\n4\n'])[0]
+  const old = piecesOf(parse(was)).map(p => ({ ...p, look: 'old ' + p.look })), fresh = () => piecesOf(parse(now))
+  assert.equal(compare(old, fresh()).filter(p => p.stays).length, 0)
+  assert.deepEqual(compare(asDrawnNow(old, fresh()), fresh()).filter(p => !p.stays && !p.to).map(p => [p.was.text, p.text]), [['4', 'four']])
+})
+test('pieces with the same words keep their own look when pages are drawn another way', () => {
+  const piece = look => ({ look, text: 'Note', tag: 'div', links: '' }), now = [piece('blue'), piece('green')]
+  assert.deepEqual(asDrawnNow([piece('a'), piece('b')], now).map(p => p.look), ['blue', 'green'])
+})
+/** changes.js without its parts for the page, to ask of a mark whether the button for changes elsewhere leads to it. */
+test('the button for changes elsewhere leaves out the properties', () => {
+  const isNews = new Function(from('const isProperty', '/** Names the properties') + 'return isNews')()
+  const at = isIn => ({ el: { closest: () => (isIn ? {} : null) } }), gone = { isOld: true, tag: 'tr' }
+  assert.equal(isNews({ olds: [] }, at(true)), false)
+  assert.equal(isNews({ olds: [] }, at(false)), true)
+  assert.equal(isNews({ olds: [] }, { ...at(false), seen: true }), false)
+  assert.equal(isNews({ olds: [gone], before: at(true) }, gone), false)
+  assert.equal(isNews({ olds: [gone], before: at(false), after: at(false) }, gone), true)
 })

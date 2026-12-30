@@ -2,7 +2,7 @@
 // new text is drawn in place, and changes.js marks what changed. Waits while
 // something is being written or selected, and tells the editor when its file changes. Also the button that opens the file in its app.
 // Uses here, base, pathUrl, el and restoreTabs from reader.js, isWriting's writer, drawMarks and drawTray from comments.js,
-// ask, editing and editButton from editor.js, and isKept, wrapLoose, mark, marks, isLit, isTold, nextOf, isKnown and seenBefore from changes.js.
+// ask, editing and editButton from editor.js, and isKept, wrapLoose, mark, marks, piecesIn, isNews, nextOf, isKnown and seenBefore from changes.js.
 const LOOK_MS = 1500
 let stamp = document.body.dataset.stamp
 const blocks = root => [...root.children].filter(e => !isKept(e))
@@ -33,7 +33,7 @@ function tell(text, onclick, kind = '') {
 function drawNews() {
   if (news.className) return  // something more important is up
   news.hidden = true
-  const at = marks.filter(m => isLit(m) && !isTold(m) && !m.button.hidden).map(m => [nextOf(m), m])
+  const at = marks.filter(m => !m.button.hidden && piecesIn(m).some(p => isNews(m, p))).map(m => [nextOf(m), m])
   const below = at.filter(([r]) => r.top >= innerHeight), above = at.filter(([r]) => r.bottom <= TOP)
   const some = below.length ? below : above
   if (!some.length) return

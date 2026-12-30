@@ -1127,18 +1127,19 @@ class Seeing(unittest.TestCase):
     def test_what_was_seen_comes_back(self):
         self.save('# A\n\nTwo.\n')  # of a page nobody looked at, there is nothing to note
         self.assertEqual(self.get(), {'units': None, 'saves': [], 'saved': '', 'isBroken': False})
-        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
-        self.assertEqual((self.get()['units'], self.get()['saves']), (self.UNITS, []))
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': '', 'format': 1})
+        self.assertEqual((self.get()['units'], self.get()['saves'], self.get()['format']), (self.UNITS, [], 1))
         self.assertEqual(self.get('b.md')['units'], None)
         self.assertEqual(seen.Seen(self.root + '2').get('a.md', str)['units'], None)
         file = pathlib.Path(self.f.seen.file('a.md'))
         self.assertEqual((file.stat().st_mode & 0o777, file.parent.stat().st_mode & 0o777), (0o600, 0o700))
 
     def test_own_saves_are_told_apart(self):
-        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': '', 'format': 1})
         self.save('# A\n\nTwo.\n')
         self.save('# A\n\nThree. <script>x</script>\n')
         got = self.get()
+        self.assertEqual(got['format'], 1)
         self.assertEqual(len(got['saves']), 1)  # one after the other is one
         self.assertIn('<p>One.</p>', got['saves'][0][0])
         self.assertIn('Three.', got['saves'][0][1])
@@ -1147,9 +1148,9 @@ class Seeing(unittest.TestCase):
         self.save('# A\n\nBy Claude and me.\n')
         self.assertEqual([('Three.' in a, 'By Claude.' in a, 'and me' in b) for a, b in self.get()['saves']], [(False, False, False), (False, True, True)])
         # A page that knew of only the first save doesn't take the second away.
-        self.f.seen.put('a.md', {'units': [], 'saved': got['saved']})
+        self.f.seen.put('a.md', {'units': [], 'saved': got['saved'], 'format': 1})
         self.assertEqual(len(self.get()['saves']), 2)
-        self.f.seen.put('a.md', {'units': [], 'saved': self.get()['saved']})
+        self.f.seen.put('a.md', {'units': [], 'saved': self.get()['saved'], 'format': 1})
         self.assertEqual(self.get()['saves'], [])
 
     def test_drawing_an_old_text_leaves_the_page_as_it_is(self):
@@ -1177,15 +1178,15 @@ class Seeing(unittest.TestCase):
         self.assertEqual(was[4], ['data-to="pic"', 'data-made="Fig. %s"'])
 
     def test_what_is_broken_or_old_marks_nothing_and_stops_no_save(self):
-        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': '', 'format': 1})
         for bad in ('', '{', '[]', '{"units": 1, "saves": []}', '{"units": []}'):
             pathlib.Path(self.f.seen.file('a.md')).write_text(bad)
             self.assertEqual((self.get()['units'], self.get()['isBroken']), (None, True), bad)
             self.save(f'text {bad}')
-        for bad in (None, [], {}, {'units': [], 'saved': 1}, {'units': [['a']], 'saved': ''}, {'units': [['a', 'b', 'c', 1]], 'saved': ''}, {'units': 'x', 'saved': ''}):
+        for bad in (None, [], {}, {'units': [], 'saved': 1, 'format': 1}, {'units': [['a']], 'saved': '', 'format': 1}, {'units': [['a', 'b', 'c', 1]], 'saved': '', 'format': 1}, {'units': 'x', 'saved': '', 'format': 1}, {'units': [], 'saved': ''}):
             with self.assertRaises(vault.Refused):
                 self.f.seen.put('a.md', bad)
-        self.f.seen.put('a.md', {'units': [['a', '\ud83d', 'p', '']], 'saved': ''})  # half a letter, as JavaScript may cut one
+        self.f.seen.put('a.md', {'units': [['a', '\ud83d', 'p', '']], 'saved': '', 'format': 1})  # half a letter, as JavaScript may cut one
         os.utime(self.f.seen.file('a.md'), (0, 0))
         self.get()
         vault.forget_old()  # it was just asked for
@@ -1405,7 +1406,7 @@ class Running(unittest.TestCase):
                          [400, 400, 400, 409])
         self.assertEqual(file.read_text(), 'saved')
         # What was seen of a page is for the reader's own pages, and for pages only.
-        sees = {'units': [['x', 'first', 'p', '']], 'saved': ''}
+        sees = {'units': [['x', 'first', 'p', '']], 'saved': '', 'format': 1}
         self.assertEqual(self.post(path(one) + '_seen/a.md', sees, Origin='https://evil.example')[0], 403)
         self.assertEqual(self.post(path(one) + '_seen/..%2f..%2fsecret/s.md', sees)[0], 404)
         self.assertEqual(self.get(path(one) + '_seen/a.md', headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)

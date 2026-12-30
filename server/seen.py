@@ -40,7 +40,8 @@ class Seen:
 
     def get(self, rel, draw):
         """{"units"}: what was seen, or None for a page that wasn't yet, or when that `isBroken`. {"saves"}: the page before and after each of the person's own
-        saves since, as HTML from `draw`. {"saved"}: which saves those are, for `put`."""
+        saves since, as HTML from `draw`. {"saved"}: which saves those are, for `put`. {"format"}: the number of the way
+        its pieces were named, from changes.js."""
         with _lock:
             kept = self._read(rel)
             if not kept or kept['units'] is None:
@@ -50,17 +51,17 @@ class Seen:
             saves = [[draw(was), draw(now)] for was, now in kept['saves']]
         except Exception:  # then they are marked, like any other change
             saves = []
-        return {'units': kept['units'], 'saves': saves, 'saved': version(json.dumps(kept['saves']).encode()), 'isBroken': False}
+        return {'units': kept['units'], 'saves': saves, 'saved': version(json.dumps(kept['saves']).encode()), 'format': kept.get('format'), 'isBroken': False}
 
     def put(self, rel, asked):
-        """Keep what was seen: {"units", "saved"}. Saves the page didn't know of yet stay for the next time."""
+        """Keep what was seen: {"units", "saved", "format"}. Saves the page didn't know of yet stay for the next time."""
         units, saved = (asked.get('units'), asked.get('saved')) if isinstance(asked, dict) else (None, None)
-        if not isinstance(units, list) or not isinstance(saved, str) or not all(
+        if not isinstance(units, list) or not isinstance(saved, str) or type(asked.get('format')) is not int or not all(
                 isinstance(u, list) and len(u) == 4 and all(isinstance(x, str) for x in u) for u in units):
             raise Refused(400, 'That wasn\u2019t what someone saw of a page.')
         with _lock:
             saves = (self._read(rel) or {'saves': []})['saves']
-            self._write(rel, {'units': units, 'saves': [] if version(json.dumps(saves).encode()) == saved else saves})
+            self._write(rel, {'format': asked['format'], 'units': units, 'saves': [] if version(json.dumps(saves).encode()) == saved else saves})
 
     def saved(self, rel, was, now):
         """Note the person's own save. The file is already written, so nothing here may fail it."""

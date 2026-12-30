@@ -179,6 +179,17 @@ function compare(old, fresh) {
   stay(fresh.length)
   return out
 }
+/**
+ * What was seen, from when pages were drawn another way (FORMAT). A piece with the same words and links as one that is here now
+ * is taken for it, in order: boxes with the same title may be drawn differently. */
+function asDrawnNow(old, pieces) {
+  const looks = new Map(), key = p => `${p.tag}\n${p.text}\n${p.links}`
+  for (const p of pieces) looks.set(key(p), [...looks.get(key(p)) ?? [], p.look])
+  return old.map(p => {
+    const some = looks.get(key(p)) ?? [p.look]
+    return { ...p, look: some.length > 1 ? some.shift() : some[0] }
+  })
+}
 const isSettled = p => p.stays || p.seen
 /** The page as the person has seen it: the new pieces they saw, and the old ones where they didn't yet. */
 const asSeen = row => row.filter(p => (p.isOld ? !isSettled(p.to ?? p) : isSettled(p)))
@@ -210,6 +221,9 @@ function wordChanges(o, f) {
   }
   return { gone, places }
 }
+
+// The number of the way pages are drawn and taken apart. CLAUDE.md says when to raise it.
+const FORMAT = 1
 
 // ---- The marks: { kind, news, olds, button, open }, with the pieces that are new and the old ones that aren't there now ----
 let marks = [], row = [], savedAs = '', isKnown = false
@@ -250,9 +264,11 @@ function mark(got) {
   const active = marks.find(m => m.button === document.activeElement), wasOn = active && key(active)
   const now = piecesOf(article), isFirst = !row.length && !got?.units
   let old = got?.units?.map(([look, text, tag, links]) => ({ look, text, tag, links })) ?? (isFirst ? now : asSeen(row))
+  const saves = (got?.saves ?? []).map(save => save.map(html => piecesOf(new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').querySelector('main'))))
+  const isOtherFormat = !!got?.units && got.format !== FORMAT
+  if (isOtherFormat) old = asDrawnNow(old, [now, ...saves.flat()].flat())
   if (!begin || !isKnown) begin = old
-  for (const save of got?.saves ?? []) {
-    const [before, after] = save.map(html => piecesOf(new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').querySelector('main')))
+  for (const [before, after] of saves) {
     old = withSave(old, before, after)
     begin = withSave(begin, before, after)
   }
@@ -261,7 +277,7 @@ function mark(got) {
   if (got) {
     savedAs = got.saved
     isKnown = true
-    if (isFirst || !got.units || got.saves.length) keepSoon()
+    if (isFirst || !got.units || got.saves.length || isOtherFormat) keepSoon()
   }
 
   marks = []
@@ -292,22 +308,15 @@ function mark(got) {
 const isProperty = p => !!p?.el.closest('.props')
 /** Whether what a mark is about, or one piece of it, is in the box with the page's properties. */
 const isInProperties = (m, p) => (p.isOld ? m.olds.every(o => o.tag === 'tr') && (isProperty(m.before) || isProperty(m.after)) : isProperty(p))
+/** Whether the button for changes elsewhere on the page leads to a piece. The properties change all the time, and are at the top. */
+const isNews = (m, p) => !p.seen && !p.told && !isInProperties(m, p)
 /** Names the properties that changed on the line of their box, so that nobody has to open it to know. */
 function nameProperties() {
   article.querySelectorAll('.which').forEach(e => e.remove())
   const names = new Set()
   for (const m of marks) for (const p of piecesIn(m).filter(p => isInProperties(m, p))) {
     if (p.tag === 'tr') names.add(p.text.split(' | ')[0])
-    else {  // as they are written: the names whose lines differ
-      const linesOf = text => {
-        const all = new Map()
-        let name = ''
-        for (const line of text.split('\n')) { name = line.match(/^([^\s:#-][^:]*):/)?.[1] ?? name; all.set(name, `${all.get(name) ?? ''}${line}\n`) }
-        return all
-      }
-      const was = linesOf(p.was?.text ?? ''), now = linesOf(p.text)
-      for (const name of new Set([...was.keys(), ...now.keys()])) if (name && was.get(name) !== now.get(name)) names.add(name)
-    }
+    else names.add('changed')  // one long text, as it is written
   }
   if (names.size) article.querySelector('.props').closest('details').querySelector('summary').append(el('span', { className: 'was which', textContent: ` \u00b7 ${[...names].join(', ')}` }))
 }
@@ -392,6 +401,7 @@ function toggle(m, isAsked = true) {
   m.button.ariaExpanded = String(!!m.open)
   drawAdded()
   putMarks()
+  if (isAsked) m.open?.scrollIntoView({ block: 'nearest' })  // below something long it would be out of sight
 }
 
 // ---- Where they are ----
@@ -499,7 +509,7 @@ function placesOf(m, p) {
 function nextOf(m, isExact) {
   const far = { top: m.top - scrollY, bottom: m.bottom - scrollY }
   if (!isExact && (far.top >= innerHeight || far.bottom <= TOP)) return far
-  const p = piecesIn(m).find(p => !p.seen && !p.told), left = placesOf(m, p).filter((r, i) => !(p.looks?.[i] >= LOOKED_MS))
+  const p = piecesIn(m).find(p => isNews(m, p)), left = placesOf(m, p).filter((r, i) => !(p.looks?.[i] >= LOOKED_MS))
   return left.find(isOn) ?? left[0] ?? far
 }
 function see(pieces) {
@@ -514,7 +524,7 @@ setInterval(() => {
     return
   }
   wasHere = true
-  let isNew = false
+  let isNew = false, isLooked = false
   for (const m of marks) {
     if (!isLit(m) || m.top - scrollY >= innerHeight || m.bottom - scrollY <= TOP) continue
     const at = (m.before ?? m.after)?.el
@@ -522,7 +532,12 @@ setInterval(() => {
       const p = some[0], e = p.el ?? at, closed = e && closedAround(e)
       if (some.every(p => p.seen) || (closed && p.told)) continue
       p.looks ??= []
-      const isDone = placesOf(m, p).map((r, i) => (p.looks[i] = (p.looks[i] ?? 0) + (isOn(r) ? TICK : 0)) >= LOOKED_MS).every(Boolean)
+      const isDone = placesOf(m, p).map((r, i) => {
+        const was = p.looks[i] ?? 0
+        p.looks[i] = was + (isOn(r) ? TICK : 0)
+        if (was < LOOKED_MS && p.looks[i] >= LOOKED_MS) isLooked = true
+        return p.looks[i] >= LOOKED_MS
+      }).every(Boolean)
       if (!isDone) continue
       isNew = true
       // Behind a closed box or tab they saw that something changed, not what, so that comes back another time. The properties say what.
@@ -531,6 +546,7 @@ setInterval(() => {
     }
   }
   if (isNew) putMarks()
+  else if (isLooked) drawNews()  // which may lead to the next place in the same piece
 }, TICK)
 
 // ---- Telling the reader ----
@@ -549,7 +565,7 @@ function keep() {
   clearTimeout(keepTimer)
   keepTimer = 0
   if (!isKnown) return keeping
-  const units = asSeen(row).map(p => [p.look, p.text, p.tag, p.links]), body = JSON.stringify({ units, saved: savedAs })
+  const units = asSeen(row).map(p => [p.look, p.text, p.tag, p.links]), body = JSON.stringify({ units, saved: savedAs, format: FORMAT })
   return (keeping = keeping.then(() => ask('/_seen' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 20_000 })).then(() => {
     if (admitted === NOT_KEPT) admit('')
   }, err => {
