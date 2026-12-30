@@ -32,9 +32,10 @@ IDLE = 600
 CHARGE = os.path.join(HOME, f'reader-{PORT}')
 NOT_A_PROJECT = 3  # how `open` ends for a folder that will never open, so the hook stops asking
 SELF = os.path.abspath(__file__)
-# The reader's own files that a page may load. codemirror.js and typing.js are only asked for when someone edits.
+# The reader's own files that a page may load. codemirror.js (which is two files, sent as one) and typing.js
+# are only asked for when someone edits.
 OWN = {'_' + n: n for n in ('style.css', 'reader.js', 'comments.js', 'editor.js', 'changes.js', 'live.js', 'favor.js', 'typing.js')}
-OWN['_codemirror.js'] = 'codemirror/codemirror.js'
+OWN['_codemirror.js'] = 'codemirror/view.js codemirror/codemirror.js'
 OWN['_icons.svg'] = 'icons/icons.svg'
 
 
@@ -121,7 +122,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         nonce = secrets.token_hex(12)
         try:
             if path in OWN:
-                return self.answer(read(os.path.join(HERE, OWN[path])), {'css': 'text/css', 'svg': 'image/svg+xml'}.get(path.rpartition('.')[2], 'text/javascript'))
+                return self.answer(''.join(read(os.path.join(HERE, n)) for n in OWN[path].split()), {'css': 'text/css', 'svg': 'image/svg+xml'}.get(path.rpartition('.')[2], 'text/javascript'))
             if path == '':
                 rows = ''.join(f'<li><a class=pg href="/{U.quote(n)}/">{html.escape(os.path.basename(f["root"]))}</a><span class=path>{html.escape(f["root"])}</span></li>'
                                for n, f in sorted(listed().items(), key=lambda x: -x[1]['at']))

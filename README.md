@@ -212,8 +212,10 @@ It works in terminal sessions too. There, pages open in your browser.
 <details>
 <summary><b>What it runs</b></summary>
 
+- **The one program it starts is Python,** as `python3 server/reader.py open <your folder>`. Links need something on your computer to show the page, and that is the reader. It downloads nothing and takes no commands from the web.
+- **The plugin talks to that reader and to nothing else,** at `http://localhost:8795`, on this computer. It sends it the folder your session is in, the links in Claude's messages (to find the page each one names), and Claude's answers to your comments. It doesn't send your messages or the rest of the chat.
 - When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
-- It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
+- It gives Claude two tools: one reads your open comments, and one answers them. They work only on your comments, and don't decide about any other tool. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. It doesn't look at, keep or change what you typed. Claude reads the comments when you ask.
 - It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
 - In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `seen/` it keeps the words of each page as you last saw them, with what its links and pictures lead to, so that it can mark what changed. What a page doesn't show, such as a hidden comment, isn't marked. If you save a page, the text before and after your save is kept there too, until you next open the page. All of that is thrown away once you haven't opened the page for a month, and what changes after that isn't marked. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes and unfinished comments stay in your browser.
 
@@ -250,7 +252,7 @@ python3 tests/test_reader.py     # the reader
 node --test tests/changes.mjs    # how changes are found
 ```
 
-What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Three libraries and a few icons are copied in. [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw; both are trimmed. [CodeMirror](https://codemirror.net) (MIT) is the box you type in, as one file that `build/codemirror` can make again. The icons are from [Lucide](https://lucide.dev) (ISC).
+What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Three libraries and a few icons are copied in. [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw; both are trimmed. [CodeMirror](https://codemirror.net) (MIT) is the box you type in, as two files that `build/codemirror` can make again. The icons are from [Lucide](https://lucide.dev) (ISC).
 
 ## Support
 

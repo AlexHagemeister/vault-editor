@@ -1,9 +1,9 @@
 {
   "private": true,
-  "description": "Only for rebuilding ../../server/codemirror/codemirror.js. The plugin doesn't use this folder.",
+  "description": "Only for rebuilding the two files in ../../server/codemirror/. The plugin doesn't use this folder.",
   "type": "module",
   "scripts": {
-    "build": "esbuild entry.js --bundle --minify --format=iife --global-name=CM --target=safari16.4,chrome111 --legal-comments=none --charset=utf8 --outfile=../../server/codemirror/codemirror.js"
+    "build": "node build.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "6.20.4",

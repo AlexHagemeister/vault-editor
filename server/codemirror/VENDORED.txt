@@ -1,4 +1,5 @@
-codemirror.js is one minified file made from these packages, all MIT, see LICENSE. Nothing in them was changed.
+view.js and codemirror.js are minified files made from these packages, all MIT, see LICENSE. Nothing in them was changed.
+They are two because Claude's plugin directory reads files up to 256 KB. view.js has state, view and what those need.
 
 @codemirror/autocomplete 6.20.4   @codemirror/commands 6.11.2     @codemirror/language 6.13.1
 @codemirror/search 6.7.3          @codemirror/state 6.7.6         @codemirror/view 6.43.15
@@ -10,10 +11,10 @@ Keep @codemirror/view at 6.43.15 until this is fixed: 6.44.3 to 6.44.5 (the newe
 after a drawn block when someone types over a selection of several lines. To check a newer one, open a page with
 "ab", "cd", an empty line, "***" and "text", select from a to c, and type. "***" and "text" must stay two lines.
 
-Made with esbuild 0.28.2 from build/codemirror/entry.js, which lists what server/typing.js uses.
+Made with esbuild 0.28.2 by build/codemirror/build.mjs. entry.js there lists what server/typing.js uses.
 To rebuild it, for example with newer versions in build/codemirror/package.json (needs node, which people
 who use the plugin don't):
 
     cd build/codemirror && npm ci --ignore-scripts && npm run build
 
-With the versions unchanged this gives the same file, byte for byte.
+With the versions unchanged this gives the same files, byte for byte.
