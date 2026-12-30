@@ -167,7 +167,7 @@ Read through what Claude wrote and mark it up, like a shared doc:
 2. Do that on as many pages as you like.
 3. Tell Claude in chat: *take a look at what I said.*
 
-Claude reads your comments, makes the changes, and answers each one on the page.
+Claude reads your comments, makes the changes, and answers each one on the page. Not there yet? Reply, and tell Claude to look again.
 
 </td>
 </tr>
@@ -198,7 +198,7 @@ It works in terminal sessions too. There, pages open in your browser.
 - When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
 - It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
 - It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
-- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes stay in your browser.
+- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes and unfinished comments stay in your browser.
 
 </details>
 

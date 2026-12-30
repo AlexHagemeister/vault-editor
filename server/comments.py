@@ -15,8 +15,16 @@ def checked(c):
         raise Refused(400, 'That wasn\u2019t a comment.')
     if len(c['note']) > LONGEST or len(c['path']) > LONGEST:
         raise Refused(413, f'A comment can have up to {LONGEST:,} characters.')
-    at = c.get('at')
+    at, around, turns = c.get('at'), c.get('around'), c.get('turns', [])
+    if not isinstance(turns, list) or not all(isinstance(t, dict) and all(isinstance(t.get(k), str) and len(t[k]) <= LONGEST for k in ('note', 'answer')) for t in turns):
+        raise Refused(400, 'That wasn\u2019t a comment.')
     kept = {**{k: c[k][:LONGEST] if k in PLACE else c[k] for k in FIELDS}, 'at': at if isinstance(at, int) else 0}
+    # The text on each side of the words, which says where they are when the page has them twice.
+    if isinstance(around, list) and len(around) == 2 and all(isinstance(s, str) and len(s) <= LONGEST for s in around):
+        kept['around'] = around
+    # What was said before, oldest first. `note` is always what is new, so a program that doesn't know of `turns` reads that.
+    if turns:
+        kept['turns'] = [{'note': t['note'], 'answer': t['answer']} for t in turns]
     return {**kept, 'answer': c['answer'][:LONGEST]} if isinstance(c.get('answer'), str) else kept
 
 
@@ -37,13 +45,14 @@ class Comments:
 
     def all(self):
         found = self.read()
-        return {'comments': found, 'version': version(json.dumps(found).encode())[:16]}
+        # `turns` tells the page that this reader keeps them. An older one would drop them.
+        return {'comments': found, 'version': version(json.dumps(found).encode())[:16], 'turns': True}
 
     def change(self, asked):
         """Add or put back comments (`put`), take some away (`remove`: ids), or say what was done (`answers`: id and answer).
 
-        Gives all of them, and the ids that weren't there to answer. A comment that is
-        edited gets a new id, so an answer to its old words never closes the new ones."""
+        Gives all of them, and the ids that weren't there to answer. A comment that is edited or
+        replied to gets a new id, so an answer to its old words never closes the new ones, and Claude hears of it."""
         put, remove, answers = (asked.get(k, []) if isinstance(asked, dict) else None for k in ('put', 'remove', 'answers'))
         if not all(isinstance(x, list) for x in (put, remove, answers)) or not all(
                 isinstance(a, dict) and isinstance(a.get('id'), str) and isinstance(a.get('answer'), str) for a in answers):
@@ -71,6 +80,7 @@ class Comments:
         """The open comments as text, page by page. What isn't the user's own words is in quotes that it can't end."""
         fine = lambda s: s.encode('utf8', 'ignore').decode()
         quoted = lambda s: json.dumps(re.sub(r'\s+', ' ', fine(s)).strip(), ensure_ascii=False)
+        whole = lambda s: json.dumps(fine(s).strip(), ensure_ascii=False)
         pages = {}
         for c in self.read():
             if 'answer' not in c:
@@ -81,5 +91,7 @@ class Comments:
             for c in some:
                 where = ', '.join(filter(None, [c['near'] and f'in {quoted(c["near"])}', c['section'] and f'under {quoted(c["section"])}']))
                 on = f'On the words {quoted(c["raw"])}' + (f' ({where})' if where else '') if c['raw'].strip() else 'On the whole page'
-                out.append(f'[{c["id"]}] {on}, the user says:\n{fine(c["note"]).strip()}')
+                past = ''.join(f'\nThe user said: {whole(t["note"])}\nYou answered: {whole(t["answer"])}' for t in c.get('turns', []))
+                says = f', the exchange so far:{past}\nNow the user replies, which is what is new:' if past else ', the user says:'
+                out.append(f'[{c["id"]}] {on}{says}\n{fine(c["note"]).strip()}')
         return '\n\n'.join(out)
