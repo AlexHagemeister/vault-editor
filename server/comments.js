@@ -86,7 +86,9 @@ function sidesOf(c) {
 }
 /**
  * Where a comment's words are now, or what stands in their place (`isChanged`). Without a `range` they are gone, or it
- * isn't sure where they are (`isUnsure`): a mark never goes to other words.
+ * isn't sure where they are (`isUnsure`). A mark on other words is worse than none, so what is around them has to agree.
+ * It can still be wrong when they went together with what was around them, and the same words are new elsewhere.
+ * tests/marks.mjs has the cases. Add one before changing this.
  */
 function spotOf(c, map) {
   const { text, from: places } = bareMap(map), raw = bare(c.raw), [before, after] = sidesOf(c), need = c.need ?? (c.near ? [12, 12] : [0, 0])
@@ -104,18 +106,33 @@ function spotOf(c, map) {
   const all = []
   for (let i = text.indexOf(raw); i >= 0; i = text.indexOf(raw, i + 1)) all.push(i)
   const isAll = before.startsWith(EDGE) && after.endsWith(EDGE)
-  /** Whether what is around the words at `i` is what was around them. A row that is taken out leaves one side as it was, so it takes both. */
-  const fits = i => {
+  /** On how many sides what is around the words at `i` is what was around them. */
+  const sidesThatFit = i => {
     let l = 0, r = 0
     while (l < before.length && before.at(-1 - l) === text[i - 1 - l]) l++
     while (r < after.length && after[r] === text[i + raw.length + r]) r++
     // What is beyond the end of an embedded part isn't known, here or then.
     const isL = l === before.length || i - 1 - l < 0, isR = r === after.length || i + raw.length + r >= text.length
-    if (l + r < 8 && !isAll) return false
-    return ((isL || l >= Math.max(8, need[0])) && (isR || r >= Math.max(8, need[1]))) || (!need[0] && ((isL && l > 7) || (isR && r > 7)))
+    if (l + r < 8 && !isAll) return 0
+    return (isL || l >= Math.max(8, need[0])) && (isR || r >= Math.max(8, need[1])) ? 2 : (isL && l > 7) || (isR && r > 7) ? 1 : 0
   }
   const isUnder = i => headingBefore(point(places[i], false)[0], map.root) === c.section
-  let found = all.filter(fits)
+  let found = all.filter(i => sidesThatFit(i) === 2)
+  if (!found.length) {
+    // What stands between the two sides now. This comes before other copies of the words, which may only mention the old ones.
+    const side = part => [part(12), part(2000)].find(s => (s.length > 7 || s.includes(EDGE)) && count(text, s) === 1)
+    const left = side(n => before.slice(-Math.max(n, need[0]))), right = side(n => after.slice(0, Math.max(n, need[1])))
+    const from = left && right ? text.indexOf(left) + left.length : 0, to = from && text.indexOf(right)
+    if (from && to === from) return { isUnsure: all.length > 0 }  // they were taken out
+    // A row that is taken out leaves one side as it was, so one is enough only for words that had no others like them.
+    if (!need[0]) found = all.filter(sidesThatFit)
+    // Words that are as they were may have a new paragraph or row beside them, which isn't theirs.
+    const blockOf = i => point(places[i], false)[0].parentElement.closest('p, li, td, th, dt, dd, h1, h2, h3, h4, h5, h6, pre, blockquote, div')
+    // And when the word next to them became another one that begins or ends alike, the rest of that isn't theirs either.
+    const isCut = i => places[i] > 0 && /^[\p{L}\p{N}]{2}/u.test(map.text.slice(places[i] - 1))
+    const isNextTo = to > from && text.slice(from, to).includes(raw) && (isCut(from) || isCut(to))
+    if (to > from && !isNextTo && to - from < raw.length + 400 && (!found.length || blockOf(from) === blockOf(to - 1))) return { range: range(from, to), isChanged: true }
+  }
   if (found.length > 1 && c.section) found = found.filter(isUnder)
   if (!found.length && !need[0]) {
     // There were no others like them, so they are the ones, unless they are under another heading now that was there before.
@@ -126,10 +143,6 @@ function spotOf(c, map) {
   if (found.length) {
     const i = found.reduce((a, b) => (Math.abs(places[b] - c.at) < Math.abs(places[a] - c.at) ? b : a))
     return { range: range(i, i + raw.length) }
-  }
-  if (before && after && count(text, before) === 1 && count(text, after) === 1) {
-    const from = text.indexOf(before) + before.length, to = text.indexOf(after)
-    if (to > from && to - from < raw.length + 400) return { range: range(from, to), isChanged: true }
   }
   return { isUnsure: all.length > 0 }
 }
