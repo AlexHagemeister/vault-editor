@@ -22,10 +22,11 @@ test('everything else is left alone', () => {
 })
 
 const AT = 'http://localhost:8795/v/'
-type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[]; isUp: boolean }
-function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
+type Ran = { ran: string[]; toasts: string[]; posted: any[]; comments: any[]; isUp: boolean; root?: string }
+function world(on: any, { exitCode = 0, isUp = true, opening = async (_: string) => {} } = {}): Ran {
   const seen: Ran = { ran: [], toasts: [], posted: [], comments: [], isUp }
-  on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
+  on('session.start', (_: any, e: any) => (seen.root ??= e.cwd, { cwd: e.cwd }))
+  on('session.root', () => ({ value: seen.root }))
   on('http.fetch', (_: any, e: any) => {
     if (!seen.isUp) throw new Error('refused')
     if (e.url.endsWith('_comments')) {
@@ -35,8 +36,8 @@ function world(on: any, { exitCode = 0, isUp = true } = {}): Ran {
     const text = e.url.includes('_find') ? JSON.stringify(new URL(e.url).searchParams.getAll('t').map(t => (t === 'pt.md' ? '/v/garden/t.md' : null))) : '{}'
     return { value: { status: 200, ok: true, headers: {}, text } }
   })
-  on('process.run', (_: any, e: any) => (seen.ran.push(e.argv.slice(2).join(' ')),
-    { value: { exitCode, stdout: JSON.stringify({ at: 'garden', url: AT }), stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('process.run', async (_: any, e: any) => (seen.ran.push(e.argv.slice(2).join(' ')), await opening(e.argv.at(-1)),
+    { value: { exitCode, stdout: JSON.stringify(e.argv.at(-1) === '/spare' ? { at: '', url: 'http://localhost:8795/spare/' } : { at: 'garden', url: AT }), stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('ui.toast', (_: any, e: any) => (seen.toasts.push(e.text), { value: undefined }))
   on('ui.render', { component: 'AssistantMessage' }, ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)
@@ -121,4 +122,67 @@ test('a reader that came back is used at once', async ($, on) => {
   seen.comments = [{ id: '1', path: 'a.md', note: 'x' }]
   const read = await $.tool.call({ tool: 'mcp__vault-editor__read_comments' } as never) as any
   expect(read.result).toContain('the comments')
+})
+
+test('links follow a session that the app moves to another folder', async ($, on) => {
+  mock.clock(on)
+  const seen = world(on)
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  await $.session.start({ cwd: '/spare', surface: null, isInteractive: false })
+  await new Promise(done => setTimeout(done, 100))
+  seen.root = '/v/garden'
+  await $.prompt.submit({ text: 'hi' } as never)
+  const ui = await $.ui.mount({ plugin: 'vault-editor', component: 'AssistantMessage', requestId: 'm', surface: 'desktop', props: { text: '[t](t.md)', isFirstOfReply: true } } as never)
+  expect((await ui.find({ type: 'Text' }))?.text).toBe(`[t](${AT}garden/t.md)`)
+  await ui.unmount()
+  expect(seen.ran).toEqual(['open /spare', 'open /v/garden'])
+})
+
+const linked = (requestId: string) => ({ plugin: 'vault-editor', component: 'AssistantMessage', requestId, surface: 'desktop', props: { text: '[t](t.md)', isFirstOfReply: true } }) as never
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+
+for (const exitCode of [0, 3]) {
+  test(`a message drawn after a move is drawn again, with nothing sent: ${exitCode}`, async ($, on) => {
+    const clock = mock.clock(on)
+    const seen = world(on, { exitCode })
+    await $.session.start({ cwd: '/spare', surface: null, isInteractive: false })
+    await wait(100)
+    seen.root = '/v/garden'
+    const all = [await $.ui.mount(linked('a')), await $.ui.mount(linked('b')), await $.ui.mount(linked('c'))]
+    await clock.advance(1)
+    await wait(200)
+    for (const ui of all) {
+      expect((await ui.find({ type: 'Text' }))?.text).toBe(exitCode ? '[t](t.md)' : `[t](${AT}garden/t.md)`)
+      await ui.unmount()
+    }
+    expect(seen.ran).toEqual(['open /spare', 'open /v/garden'])
+  })
+}
+
+test('a folder that fails late does not turn off the one after it', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = world(on, { opening: async f => { if (f === '/spare') { await wait(200); throw new Error('late') } } })
+  await $.session.start({ cwd: '/spare', surface: null, isInteractive: false })
+  seen.root = '/v/garden'
+  const ui = await $.ui.mount(linked('a'))
+  await clock.advance(1)
+  await wait(400)
+  expect((await ui.find({ type: 'Text' }))?.text).toBe(`[t](${AT}garden/t.md)`)
+  await ui.unmount()
+})
+
+test('a slow reader does not hold up a message', async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = world(on, { opening: f => (f === '/spare' ? Promise.resolve() : new Promise(() => {})) })
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  await $.session.start({ cwd: '/spare', surface: null, isInteractive: false })
+  await wait(100)
+  seen.root = '/v/garden'
+  let isSent = false
+  const sent = $.prompt.submit({ text: 'hi' } as never).then(() => (isSent = true))
+  await wait(100)
+  expect(isSent).toBe(false)
+  await clock.advance(1_000)
+  await sent
+  expect(isSent).toBe(true)
 })
