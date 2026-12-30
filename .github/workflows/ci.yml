@@ -40,6 +40,9 @@ jobs:
       - name: Check the scripts parse
         run: for f in server/*.js; do node --check "$f"; done
 
+      - name: Test how changes are found
+        run: node --test tests/changes.mjs
+
       - name: Test where the marks of comments go
         run: node --test tests/marks.mjs
 

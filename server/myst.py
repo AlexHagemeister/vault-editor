@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 from formula import to_mathml
 from mistune.util import striptags
-from render import CALLOUTS, IMAGES, Page, slug
+from render import CALLOUTS, IMAGES, Page, data_to, slug
 
 ROLES = 'ref numref eq doc download button term abbr abbreviation math sub subscript sup superscript kbd keyboard u underline del delete sc smallcaps'
 ROLE = r'\{(?P<role_name>' + ROLES.replace(' ', '|') + r')\}(?P<ticks>`{1,3})(?!`)(?P<role_text>[^`]{1,2000})(?P=ticks)(?!`)'
@@ -569,6 +569,11 @@ def brief(text):
     return text if len(text) <= 300 else text[:300].rstrip() + '\u2026'
 
 
+def made(text):
+    """For changes.js: that the words of a link are made from what it leads to, and what the page itself says there."""
+    return '' if text and not re.search('%s|{number}|{name}', text) else f' data-made="{html.escape(text)}"'
+
+
 class MystPage(Page):
     """Draws a page with MyST in it. `title` gives the title of the page at a path, `label` finds a label on other pages,
     `unshown` a file that isn't shown here, and `place` the id that a label or a heading has on a page."""
@@ -589,27 +594,30 @@ class MystPage(Page):
 
     def link(self, text, url, title=None, is_wiki=False, is_embed=False):
         whole, hash, to = unquote(html.unescape(url)).rpartition('#')
+        written = url
         if url.startswith('#') and to and (not text or to[0] != '^'):
-            return self.reference(text, to)
+            return self.reference(text, to, written=url)
         found = None
         if not OUT.match(url):
             found = self.find(url, is_wiki)
             # MyST takes a label without its # too.
             if not found and not is_wiki and not re.search('[/.#]', to) and (self.named_here(to) or self.named_there(to)):
-                return self.reference(text, to)
+                return self.reference(text, to, written=url)
             if found and hash and self.place and not self.is_counting:
                 id = self.place(found[0], to)
                 url = url if id is None else url.split('#')[0] + (id and '#' + id)
             other = None if found else self.other(text, url)
             if other:
                 return other
-        text = text or html.escape(found and self.title and brief(self.title(found[0])) or url)
-        return super().link(text, url, title, is_wiki, is_embed)
+        if not text and not OUT.match(url):
+            shown = html.escape(found and self.title and brief(self.title(found[0])) or url)
+            return super().link(shown, url, title, is_wiki, is_embed, written).replace('<a ', '<a data-made="" ', 1)
+        return super().link(text or html.escape(url), url, title, is_wiki, is_embed, written)
 
     def other(self, text, url):
         """The name of a file that is there but isn't shown here, or None."""
         path, what = self.unshown and self.unshown(url) or ('', '')
-        return f'<a class="other file" title="{what}, which can\u2019t be opened here: {html.escape(path)}">{text or html.escape(path.split("/")[-1])}</a>' if path else None
+        return f'<a class="other file" {data_to(url)}{"" if text else made("")} title="{what}, which can\u2019t be opened here: {html.escape(path)}">{text or html.escape(path.split("/")[-1])}</a>' if path else None
 
     def image(self, text, url, title=None, width='', is_wiki=False):
         alt = html.escape(html.unescape(striptags(text)))
@@ -617,7 +625,7 @@ class MystPage(Page):
             return self.link(alt, url)
         return not self.find(url, is_wiki) and self.other(alt, url) or super().image(text, url, title, width, is_wiki)
 
-    def reference(self, text, to, here=None):
+    def reference(self, text, to, here=None, written=None):
         here, page, look = here or self.named_here(to), '', ''
         there = None if here else self.named_there(to)
         if there:
@@ -626,11 +634,12 @@ class MystPage(Page):
             why = f'{path}. {also} has this label too, so it may not be the one that is meant.' if also else path
             look = f' class="pg{" unsure" if also else ""}" title="{html.escape(why)}"'
         if not here:
-            return f'<a class="dead" title="No page here has this label: {html.escape(to)}">{text or html.escape(to)}</a>'
+            return f'<a class="dead" {data_to(written or to)}{made(text)} title="No page here has this label: {html.escape(to)}">{text or html.escape(to)}</a>'
         id, says, n, title = here[0], *map(brief, here[1:])
+        words = text
         for mark, value in (('%s', n or '?'), ('{number}', n or '?'), ('{name}', title)):
             text = text.replace(mark, html.escape(value))
-        return f'<a{look} href="{page}{f"#h-{html.escape(id)}" if id else ""}">{text or html.escape(says)}</a>'
+        return f'<a {data_to(written or to)}{made(words)}{look} href="{page}{f"#h-{html.escape(id)}" if id else ""}">{text or html.escape(says)}</a>'
 
     def go(self, text, to):
         """A link to what a button or a card names: a label, or an address."""

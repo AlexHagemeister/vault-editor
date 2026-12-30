@@ -38,13 +38,13 @@ def table_of(props, find=lambda target: None):
         elif item and rows:
             rows[-1][1].append(item[1])
         elif line.strip():
-            return f'<pre>{html.escape(props)}</pre>'
+            return f'<pre class=props>{html.escape(props)}</pre>'
     def link(m):
         if not m[1]:
             return f'<a href="{m[0]}">{m[0]}</a>'
         to = find(html.unescape(m[1]))
         shown = m[2] or m[1]
-        return f'<a class=pg href="{html.escape(to)}">{shown}</a>' if to else f'<a class=dead title="No page found">{shown}</a>'
+        return f'<a class=pg data-to="{m[1]}" href="{html.escape(to)}">{shown}</a>' if to else f'<a class=dead data-to="{m[1]}" title="No page found">{shown}</a>'
 
     def clean(value):
         value = html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', value.strip()))
@@ -67,18 +67,23 @@ def drawn(vault, rel, asked):
     return {'pieces': pieces, 'properties': properties_box(vault, rel, props) if isinstance(props, str) else ''}
 
 
-def page(vault, rel, nonce, ask=''):
-    title, props, body = vault.render(rel)
-    stamp = vault.stamp(rel, is_drawn=True)
-    shown = properties_box(vault, rel, props)
+def whole(vault, rel, instead=None):
+    """A page's title, and all that shows of the page, as HTML. `instead` is a text to draw in place of the file's."""
+    title, props, body = vault.render(rel, instead=instead)
     # Many files open with their own title.
     first = re.match(r'\s*<h1\b[^>]*>', body)
     head = '' if first and not re.search(r'^title:', props, re.M) else f'<h1>{html.escape(title)}</h1>'
+    return title, head + properties_box(vault, rel, props) + body
+
+
+def page(vault, rel, nonce, ask=''):
+    title, shown = whole(vault, rel)
+    stamp = vault.stamp(rel, is_drawn=True)
     why = vault.locked(rel)
     edit = f'<span class=path title="{html.escape(why)}">Read-only</span>' if why else '<button id=edit>Edit</button>'
     actions = ''.join(f'<button id={name} class=icon title="{label}" aria-label="{label}"></button>' for name, label in (
         ('comment', 'Comment on this page'), ('open', f'Open in {"Obsidian" if vault.app(rel) else "its app"}')))
-    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}</div>{head}{shown}{body}', nonce, stamp,
+    return frame(vault, title, rel, f'<div class=path>{html.escape(rel)}</div>{shown}', nonce, stamp,
                  f'<div id=actions><div>{actions}{edit}</div><div class=note role=status></div></div>{ask}', bool(ask))
 
 
@@ -97,9 +102,9 @@ def home(vault, nonce):
 
 def frame(vault, title, rel, main, nonce, stamp='', actions='', has_ask=False):
     """A whole page. reader.js adds the sidebar, the finder and the links back; comments.js, the comments; editor.js, editing;
-    live.js, keeping up with the file."""
+    changes.js, the marks on what changed; live.js, keeping up with the file."""
     return document(title, f'data-folder="{html.escape(vault.name)}" data-path="{html.escape(rel)}" data-stamp="{stamp}"', main,
-                    actions + ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'live') + ('favor',) * has_ask))
+                    actions + ''.join(f'<script nonce={nonce} src=/_{n}.js></script>' for n in ('reader', 'comments', 'editor', 'changes', 'live') + ('favor',) * has_ask))
 
 
 def document(title, attrs, main, end=''):

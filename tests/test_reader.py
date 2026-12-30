@@ -4,7 +4,7 @@ from collections import Counter
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import comments, favor, join, myst, pages, reader, render, vault
+import comments, favor, join, myst, pages, reader, render, seen, vault
 from mistune.plugins import footnotes
 
 with socket.socket() as s:
@@ -17,6 +17,11 @@ def write(root, files):
         full = pathlib.Path(root, path)
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(text)
+
+
+def bare(body):
+    """Some HTML without what only changes.js reads. `Seeing` tests that."""
+    return re.sub(r' data-(to|made)="[^"]*"', '', body)
 
 
 class Pages(unittest.TestCase):
@@ -34,7 +39,7 @@ class Pages(unittest.TestCase):
 
     def body(self, text):
         pathlib.Path(self.root, 'a.md').write_text(text)
-        return self.f.render('a.md')[2]
+        return bare(self.f.render('a.md')[2])
 
     def test_links(self):
         for text in ('See [[house|h]].', '| a |\n|---|\n| [[house\\|h]] |', '| a |\n|---|\n| [[house|h]] |', '[h](home/house.md)', '[[home/house|h]]', '- [[house|h]]: more'):
@@ -133,11 +138,11 @@ class Pages(unittest.TestCase):
         self.assertIn('<tr><th>tags</th><td>a<br>b &lt;c&gt;</td></tr><tr><th>empty</th><td></td></tr>', pages.table_of('tags:\n  - a\n  - "b <c>"\nempty:'))
         self.assertIn('<td>a<br>b</td>', pages.table_of('tags: [a, b]'))
         shown = pages.table_of('a: "[[in|x<b>]]"\nb: "[[no]]"\nc: https://e.example/?a=1&b=2\nd: javascript:x()', {'in': '/v/in.md'}.get)
-        self.assertIn('<a class=pg href="/v/in.md">x&lt;b&gt;</a>', shown)
-        self.assertIn('<a class=dead title="No page found">no</a>', shown)
+        self.assertIn('<a class=pg data-to="in" href="/v/in.md">x&lt;b&gt;</a>', shown)
+        self.assertIn('<a class=dead data-to="no" title="No page found">no</a>', shown)
         self.assertIn('<a href="https://e.example/?a=1&amp;b=2">', shown)
         self.assertNotIn('href="java', shown)
-        self.assertIn('<pre>a:\n  b: c</pre>', pages.table_of('a:\n  b: c'))
+        self.assertIn('<pre class=props>a:\n  b: c</pre>', pages.table_of('a:\n  b: c'))
 
     def test_titles(self):
         self.assertEqual(vault.title_of('title: One', '# Two', 'a/three.md'), 'One')
@@ -269,7 +274,7 @@ class Pages(unittest.TestCase):
         """A part looks the same as in the whole page."""
         whole = self.body('> [!tip] See [[house|h]]\n> $x$\n\n![[house]]\n\n| a |\n|---|\n| ![[pic.png|30]] |\n\n$$\nx\n$$')
         for part in self.draw('> [!tip] See [[house|h]]\n> $x$', '![[house]]', '| a |\n|---|\n| ![[pic.png|30]] |', '$$\nx\n$$'):
-            self.assertIn(part.strip(), whole)
+            self.assertIn(bare(part).strip(), whole)
         self.assertEqual(self.draw('## Find\n\nx ^abc'), ['<h2>Find</h2>\n<p>x</p>\n'])  # no ids, which the whole page may have too
         # Footnotes keep their numbers, and named links their addresses.
         part, = self.draw('One[^b] two^[in line] three[^a] four[^no]', notes=['A', 'B', None], before=2)
@@ -495,7 +500,7 @@ Second.
         self.assertLess(sum(seen), len(many) * 3)
         whole = self.body(page)
         for part in parts:
-            self.assertIn(re.sub(' id="[^"]*"', '', part).strip(), re.sub(' id="[^"]*"', '', whole))
+            self.assertIn(re.sub(' id="[^"]*"', '', bare(part)).strip(), re.sub(' id="[^"]*"', '', whole))
         self.refused(400, self.f.pieces, 'a.md', {'pieces': [], 'links': '', 'notes': [], 'page': 1})
         self.refused(400, self.f.pieces, 'a.md', {'pieces': [{'text': 'x', 'before': 0, 'at': -1}], 'links': '', 'notes': [], 'page': ''})
 
@@ -869,7 +874,7 @@ class LabelsAcrossPages(unittest.TestCase):
     def body(self, text, rel='a.md'):
         write(self.root, {rel: text})
         self.f.scan(0)
-        return self.f.render(rel)[2]
+        return bare(self.f.render(rel)[2])
 
     def test_a_label_on_another_page(self):
         at = '<a class="pg" title="far/off/b.md" href="/n/far/off/b.md#h-'
@@ -879,7 +884,7 @@ class LabelsAcrossPages(unittest.TestCase):
                             '[](#whole-page)': '<a class="pg" title="far/own.md" href="/n/far/own.md">Whole page</a>', '[](#in-code)': '<a class="dead" title="No page here has this label: in-code">in-code</a>'}.items():
             self.assertIn(shown, self.body(text), text)
             part, = self.f.pieces('a.md', {'pieces': [{'text': text, 'before': 0, 'at': 0}], 'links': '', 'notes': [], 'page': text})
-            self.assertIn(shown, part, text)
+            self.assertIn(shown, bare(part), text)
         self.assertIn('href="/n/far/own.md">Whole page</a>', self.f.render('far/own.md')[2])
         self.assertIn('<b>Figure 2</b>', pages.peek(self.f, 'far/off/b.md', 'h-figtwo'))
         # Each leads to something that is there.
@@ -1097,6 +1102,100 @@ class Commenting(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.c.file).read_text(), '{broken')
 
 
+class Seeing(unittest.TestCase):
+    """What a person last saw of a page. What counts as a change is worked out in the page (changes.js)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name) + '/v'
+        write(self.root, {'a.md': '# A\n\nOne.\n', 'b.md': '![[a]]\n'})
+        for part in (vault, seen):
+            self.addCleanup(setattr, part, 'HOME', part.HOME)
+            part.HOME = os.path.realpath(tmp.name) + '/state'
+        self.f = vault.Folder('n', self.root)
+        self.f.seen = seen.Seen(self.root)
+
+    def get(self, rel='a.md'):
+        return self.f.seen.get(rel, lambda text: pages.whole(self.f, rel, text)[1])
+
+    def save(self, text):
+        self.f.save('a.md', text, self.f.source('a.md')['version'])
+
+    UNITS = [['x1', 'One.', 'p', ''], ['x2', 'See it.', 'p', 'b.md']]
+
+    def test_what_was_seen_comes_back(self):
+        self.save('# A\n\nTwo.\n')  # of a page nobody looked at, there is nothing to note
+        self.assertEqual(self.get(), {'units': None, 'saves': [], 'saved': '', 'isBroken': False})
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': '', 'format': 1})
+        self.assertEqual((self.get()['units'], self.get()['saves'], self.get()['format']), (self.UNITS, [], 1))
+        self.assertEqual(self.get('b.md')['units'], None)
+        self.assertEqual(seen.Seen(self.root + '2').get('a.md', str)['units'], None)
+        file = pathlib.Path(self.f.seen.file('a.md'))
+        self.assertEqual((file.stat().st_mode & 0o777, file.parent.stat().st_mode & 0o777), (0o600, 0o700))
+
+    def test_own_saves_are_told_apart(self):
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': '', 'format': 1})
+        self.save('# A\n\nTwo.\n')
+        self.save('# A\n\nThree. <script>x</script>\n')
+        got = self.get()
+        self.assertEqual(got['format'], 1)
+        self.assertEqual(len(got['saves']), 1)  # one after the other is one
+        self.assertIn('<p>One.</p>', got['saves'][0][0])
+        self.assertIn('Three.', got['saves'][0][1])
+        self.assertNotIn('<script', got['saves'][0][1])
+        write(self.root, {'a.md': '# A\n\nBy Claude.\n'})
+        self.save('# A\n\nBy Claude and me.\n')
+        self.assertEqual([('Three.' in a, 'By Claude.' in a, 'and me' in b) for a, b in self.get()['saves']], [(False, False, False), (False, True, True)])
+        # A page that knew of only the first save doesn't take the second away.
+        self.f.seen.put('a.md', {'units': [], 'saved': got['saved'], 'format': 1})
+        self.assertEqual(len(self.get()['saves']), 2)
+        self.f.seen.put('a.md', {'units': [], 'saved': self.get()['saved'], 'format': 1})
+        self.assertEqual(self.get()['saves'], [])
+
+    def test_drawing_an_old_text_leaves_the_page_as_it_is(self):
+        self.f.render('b.md')
+        was = self.f.stamp('b.md', is_drawn=True)
+        self.assertNotIn('embed', pages.whole(self.f, 'b.md', 'Old.')[1])
+        self.assertEqual((self.f.stamp('b.md', is_drawn=True), self.f.stamp('b.md')), (was, was))
+
+    def test_a_link_keeps_what_is_written(self):
+        """Whatever it leads to, so that a page or a label that comes or moves is no change here."""
+        text = '# M\n\n(here)=\n## Here\n\n{ref}`far` [](#far) [](far.md) [w](far.md#far) {numref}`Fig. %s <pic>` [[far]] [](#here)\n'
+        links = lambda: [re.findall('(data-(?:to|made)="[^"]*")', a) for a in re.findall('<a [^>]*>', pages.whole(self.f, 'm.md')[1])]
+        write(self.root, {'m.md': text})
+        self.f.scan(0)
+        was, dead = links(), pages.whole(self.f, 'm.md')[1].count('class="dead"')
+        write(self.root, {'far.md': '(far)=\n# Far\n\n```{figure} p.png\n:name: pic\nIt\n```\n', 'p.png': 'x'})
+        self.f.scan(0)
+        self.assertEqual(links(), was)
+        self.assertEqual((dead, pages.whole(self.f, 'm.md')[1].count('class="dead"'), len(was)), (6, 0, 7))
+        self.assertEqual(was[1], ['data-to="#far"', 'data-made=""'])
+        write(self.root, {'sub/b.md': pathlib.Path(self.root, 'far.md').read_text()})
+        os.remove(self.root + '/far.md')
+        self.f.scan(0)
+        self.assertEqual(links(), was)
+        self.assertEqual(was[4], ['data-to="pic"', 'data-made="Fig. %s"'])
+
+    def test_what_is_broken_or_old_marks_nothing_and_stops_no_save(self):
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': '', 'format': 1})
+        for bad in ('', '{', '[]', '{"units": 1, "saves": []}', '{"units": []}'):
+            pathlib.Path(self.f.seen.file('a.md')).write_text(bad)
+            self.assertEqual((self.get()['units'], self.get()['isBroken']), (None, True), bad)
+            self.save(f'text {bad}')
+        for bad in (None, [], {}, {'units': [], 'saved': 1, 'format': 1}, {'units': [['a']], 'saved': '', 'format': 1}, {'units': [['a', 'b', 'c', 1]], 'saved': '', 'format': 1}, {'units': 'x', 'saved': '', 'format': 1}, {'units': [], 'saved': ''}):
+            with self.assertRaises(vault.Refused):
+                self.f.seen.put('a.md', bad)
+        self.f.seen.put('a.md', {'units': [['a', '\ud83d', 'p', '']], 'saved': '', 'format': 1})  # half a letter, as JavaScript may cut one
+        os.utime(self.f.seen.file('a.md'), (0, 0))
+        self.get()
+        vault.forget_old()  # it was just asked for
+        self.assertTrue(self.get()['units'])
+        os.utime(self.f.seen.file('a.md'), (0, 0))
+        vault.forget_old()
+        self.assertIsNone(self.get()['units'])
+
+
 class Replying(unittest.TestCase):
     setUp, one = Commenting.setUp, Commenting.one
 
@@ -1306,6 +1405,13 @@ class Running(unittest.TestCase):
         self.assertEqual([self.post(path(one) + '_join/a.md', x)[0] for x in ({**asked, 'began': 1}, {**asked, 'text': None}, ['x'], {**asked, 'began': 'x'})],
                          [400, 400, 400, 409])
         self.assertEqual(file.read_text(), 'saved')
+        # What was seen of a page is for the reader's own pages, and for pages only.
+        sees = {'units': [['x', 'first', 'p', '']], 'saved': '', 'format': 1}
+        self.assertEqual(self.post(path(one) + '_seen/a.md', sees, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_seen/..%2f..%2fsecret/s.md', sees)[0], 404)
+        self.assertEqual(self.get(path(one) + '_seen/a.md', headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.post(path(one) + '_seen/a.md', sees)[0], 200)
+        self.assertEqual([json.loads(self.get(path(f) + '_seen/a.md')[1])['units'] for f in (one, two)], [sees['units'], None])
         # Comments stay in their folder, and only the reader's own pages and programs here can leave them.
         note = {'put': [{'id': '1', 'path': 'a.md', 'raw': '', 'near': '', 'section': '', 'at': 0, 'note': 'Hello'}]}
         self.assertEqual(self.post(path(one) + '_comments', note, Origin='https://evil.example')[0], 403)

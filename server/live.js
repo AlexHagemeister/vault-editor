@@ -1,27 +1,16 @@
 // Keeps the page up with its file: when Claude or anything else changes it, the
-// new text is drawn in place and what changed is lit once it is on screen. Waits while
+// new text is drawn in place, and changes.js marks what changed. Waits while
 // something is being written or selected, and tells the editor when its file changes. Also the button that opens the file in its app.
-// Uses here, base, pathUrl, el, hiddenBy, buttonOf and restoreTabs from reader.js, isWriting's writer, drawMarks and
-// drawTray from comments.js, and ask, editing and editButton from editor.js.
+// Uses here, base, pathUrl, el and restoreTabs from reader.js, isWriting's writer, drawMarks and drawTray from comments.js,
+// ask, editing and editButton from editor.js, and isKept, wrapLoose, mark, marks, piecesIn, isNews, nextOf, isKnown and seenBefore from changes.js.
 const LOOK_MS = 1500
 let stamp = document.body.dataset.stamp
-const isKept = e => e.matches('.path, .back')
 const blocks = root => [...root.children].filter(e => !isKept(e))
-/** Puts text that sits straight in the page in an element, so that every piece of the page is one. */
-function wrapLoose(root) {
-  for (const n of [...root.childNodes]) {
-    if (n.nodeType !== 3 || /^\s*\n\s*$/.test(n.data)) continue
-    const box = n.ownerDocument.createElement('span')
-    n.replaceWith(box)
-    box.append(n)
-  }
-}
-// A block's HTML as it came: a box or a tab the person opened, or one lit before, is still the same.
+// A block's HTML as it came: a box, a tab or old words the person opened make it no other.
 const html = e => {
   const copy = e.cloneNode(true)
-  for (const x of [copy, ...copy.querySelectorAll('.fresh, details, .tab, .names > button')]) {
-    x.classList.remove('fresh')
-    if (!x.classList.length) x.removeAttribute('class')
+  copy.querySelectorAll('.was').forEach(x => x.remove())
+  for (const x of [copy, ...copy.querySelectorAll('details, .tab, .names > button')]) {
     if (x.matches('details')) x.removeAttribute('open')
     if (x.matches('.tab')) ['hidden', 'id'].forEach(a => x.removeAttribute(a))
     if (x.matches('button')) ['aria-selected', 'aria-controls', 'tabindex'].forEach(a => x.removeAttribute(a))
@@ -31,32 +20,10 @@ const html = e => {
 // The same words may only have another footnote number.
 const lookOf = e => html(e).replace(/ (id|href)="#?fn[^"]*"|<sup>\d+<\/sup>/g, '')
 const ROWS = 'li, tr, .tab > *, .grid > *'
-/** Lights a new block, or in a list, a table or tabs that were there before only what is new in it. */
-function light(e, known) {
-  if (known.has(lookOf(e))) return
-  const rows = [...e.querySelectorAll(ROWS)], fresh = rows.filter(x => !known.has(lookOf(x)))
-  const some = fresh.length && fresh.length < rows.length ? fresh.filter(x => !fresh.some(y => y !== x && x.contains(y))) : [e]
-  for (const x of some) {
-    // Inside a closed box or tab nothing can be seen, so the box or the tab's name is lit instead.
-    const box = x.parentElement && hiddenBy(x.parentElement), shown = box ? (box.matches('.tab') && buttonOf(box)) || box : x
-    unseen.add(shown)
-    watch.observe(shown)
-  }
-}
 
-// ---- Changes not seen yet: each is lit when it comes on screen, and a button leads to the ones that aren't ----
-const unseen = new Set()
+// ---- A button that leads to the changes that weren't seen yet and aren't on screen ----
 const news = el('button', { id: 'news', hidden: true })
 document.body.append(news)
-const watch = new IntersectionObserver(all => {
-  for (const { target, isIntersecting } of all) {
-    if (!isIntersecting) continue
-    target.classList.add('fresh')
-    watch.unobserve(target)
-    unseen.delete(target)
-  }
-  drawNews()
-})
 function tell(text, onclick, kind = '') {
   news.textContent = text
   news.onclick = onclick
@@ -64,25 +31,25 @@ function tell(text, onclick, kind = '') {
   news.hidden = false
 }
 function drawNews() {
-  for (const e of unseen) if (!e.isConnected) { watch.unobserve(e); unseen.delete(e) }
   if (news.className) return  // something more important is up
   news.hidden = true
-  const at = [...unseen].map(e => [e.getBoundingClientRect(), e])
-  const below = at.filter(([r]) => r.top >= innerHeight), above = at.filter(([r]) => r.bottom <= 0)
+  const at = marks.filter(m => !m.button.hidden && piecesIn(m).some(p => isNews(m, p))).map(m => [nextOf(m), m])
+  const below = at.filter(([r]) => r.top >= innerHeight), above = at.filter(([r]) => r.bottom <= TOP)
   const some = below.length ? below : above
   if (!some.length) return
   some.sort(([a], [b]) => (below.length ? a.top - b.top : b.top - a.top))
   tell(`${some.length} change${some.length === 1 ? '' : 's'} ${below.length ? 'below \u2193' : 'above \u2191'}`,
-    () => some[0][1].scrollIntoView({ block: 'center' }))
+    () => scrollBy(0, nextOf(some[0][1], true).top - innerHeight / 2))
 }
-addEventListener('scroll', () => { if (unseen.size) drawNews() }, { passive: true })
+addEventListener('scroll', () => { if (marks.length) drawNews() }, { passive: true })
 
-/** Draws the page's new text. Blocks that are the same stay the same elements, so what is open or on screen stays so. */
-function redraw(fresh) {
+/** Draws the page's new text. Blocks that are the same stay the same elements, so what is open or on screen stays so.
+ * `got` is what the reader knows was seen. */
+function redraw(fresh, got) {
+  article.querySelectorAll('.which').forEach(e => e.remove())  // or the box has another name than in the new text
   wrapLoose(article)
   wrapLoose(fresh)
   const was = blocks(article), now = blocks(fresh)
-  const known = new Set(was.flatMap(e => [e, ...e.querySelectorAll(ROWS)]).map(lookOf))
   const pool = Map.groupBy(was, html)
   const next = now.map(e => pool.get(html(e))?.shift() ?? e)
   const stays = new Set(next.filter(e => e.ownerDocument === document))
@@ -112,17 +79,17 @@ function redraw(fresh) {
   const top = anchor?.getBoundingClientRect().top
   const root = document.documentElement
   root.style.overflowAnchor = 'none'  // or the browser does it too
+  article.querySelectorAll('.was').forEach(e => e.remove())
   was.filter(e => !stays.has(e)).forEach(e => e.remove())
   let at = blocks(article)[0] ?? article.querySelector('.back')
   for (const e of next) {
     if (e === at) at = at.nextElementSibling
     else article.insertBefore(e, at ?? null)
   }
+  mark(got)
   if (anchor) scrollBy(0, stand.getBoundingClientRect().top - top)
   requestAnimationFrame(() => requestAnimationFrame(() => { root.style.overflowAnchor = '' }))
-  for (const e of next.filter(e => !stays.has(e))) light(e, known)
   document.getElementById('contents').hidden = headings().length < 3
-  drawNews()
   drawMarks()
   drawTray()
 }
@@ -146,7 +113,7 @@ async function keepUp() {
     return
   }
   if (isSelecting() && told === now) return
-  const r = await fetch(urlOf(here))
+  const got = await seenBefore(), r = await fetch(urlOf(here))
   const text = await r.text()
   // The person may have started something while the page was on its way. Then it waits for the next look.
   if (!r.ok || editing || writer) return
@@ -165,12 +132,22 @@ async function keepUp() {
   news.className = ''
   hideCard()
   for (const url in seen) delete seen[url]  // the previews may be old too
-  redraw(fresh.querySelector('main'))
+  redraw(fresh.querySelector('main'), got)
 }
 
 // The folder's front page only has the comments to keep up with.
 if (!here) setInterval(() => { if (!document.hidden && !writer && (list.length || trouble)) loadComments() }, 3000)
 if (here && stamp) {
+  wrapLoose(article)  // now, before anything remembers a place in the text
+  // What changed since the last time, once someone can see the page.
+  const start = async () => {
+    if (document.hidden) return document.addEventListener('visibilitychange', start, { once: true })
+    const got = await seenBefore()
+    if (editing || isKnown) return
+    mark(got)
+    if (!got) setTimeout(() => { isKnown || start() }, 3000)
+  }
+  start()
   const again = () => keepUp().catch(() => {}).finally(() => setTimeout(again, LOOK_MS))
   setTimeout(again, LOOK_MS)
   const button = document.getElementById('open')

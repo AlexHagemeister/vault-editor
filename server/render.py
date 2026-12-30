@@ -197,6 +197,11 @@ def split_cells(text, split=table._split_table_cells):
 table._split_table_cells = split_cells
 
 
+def data_to(url):
+    """What a link names as it is written, for changes.js: where that leads may change without a change to the page."""
+    return f'data-to="{html.escape(unquote(url))}"'
+
+
 class Page(mistune.HTMLRenderer):
     """Draws one page. `find` gives the path and address of the file a link names, or None.
     `embed` gives a page's title and HTML to show inside this one, or None to leave it a link."""
@@ -205,8 +210,8 @@ class Page(mistune.HTMLRenderer):
         super().__init__(escape=False)
         self.find, self.embed, self.ids, self.embeds = find, embed, {}, {}
 
-    def link(self, text, url, title=None, is_wiki=False, is_embed=False):
-        # `text` is already HTML.
+    def link(self, text, url, title=None, is_wiki=False, is_embed=False, written=None):
+        # `text` is already HTML. `written` is the address as the page has it, when that isn't `url`.
         if url.startswith('#'):
             return f'<a href="{html.escape(anchor(url)) or "#"}">{text}</a>'
         if re.match(r'(https?|mailto):', url, re.I):
@@ -214,10 +219,11 @@ class Page(mistune.HTMLRenderer):
         if re.match(r'[a-z][a-z0-9+.-]+:', url, re.I):
             return f'<a class="other" title="{html.escape(url)}">{text}</a>'
         found = self.find(url, is_wiki)
+        written = data_to(written or url)
         if not found:
-            return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
+            return f'<a class="dead" {written} title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
-        shown = f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
+        shown = f'<a class="pg" {written} title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
         if is_embed:
             self.embeds[shown] = rel, anchor(url)[1:]
         return shown
@@ -228,7 +234,7 @@ class Page(mistune.HTMLRenderer):
             # Loading it would tell its host that the page was opened.
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{alt or "picture on the web"}</a>'
         found = self.find(url, is_wiki)
-        return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
+        return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" {data_to(url)} title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
 
     def paragraph(self, text):
         text, name = self.named(text)
@@ -271,7 +277,8 @@ class Page(mistune.HTMLRenderer):
 
 
 def _ref(r, key, index):
-    return f'<a href="#fn{index}" class="footnote-ref" id="fnref{index}"><sup>{index}</sup></a>'
+    name = '' if key[0] == '\0' else f' data-to="{html.escape(key)}"'
+    return f'<a href="#fn{index}"{name} class="footnote-ref" id="fnref{index}"><sup>{index}</sup></a>'
 
 
 def _item(r, text, key, index):
