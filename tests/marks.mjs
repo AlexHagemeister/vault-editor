@@ -67,6 +67,7 @@ const CASES = [
   ['all of it gone, and the words under another heading', PEOPLE, '# People/Nobody yet./# Food/Anna and Robert bring the stove.', 'unsure'],
   ['gone', PEOPLE, '# People/Nobody yet./# Food/Anna brings the stove.', 'gone'],
   // Words that are there more than once
+  ['a new row right below, and others like it', ROWS, ROWS.replace('/Paint', '/Water it|open/Paint'), ROWS.replace('/Paint', '/Water it|open/Paint')],
   ['one of two rows filled in', ROWS, ROWS.replace('[done]', 'later'), '~' + ROWS.replace('done]', 'later]')],
   ['its row taken out', ROWS, ROWS.replace('Dig the bed|[done]/', ''), 'unsure'],
   ['its item taken out', RAIN, RAIN.replace('Tuesday: [rain]/', ''), 'unsure'],

@@ -131,6 +131,8 @@ function spotOf(c, map) {
     // And when the word next to them became another one that begins or ends alike, the rest of that isn't theirs either.
     const isCut = i => places[i] > 0 && /^[\p{L}\p{N}]{2}/u.test(map.text.slice(places[i] - 1))
     const isNextTo = to > from && text.slice(from, to).includes(raw) && (isCut(from) || isCut(to))
+    // A row or list item that was added right below isn't theirs either.
+    if (!found.length && to - from > raw.length && text.startsWith(raw, from) && blockOf(from) === blockOf(from + raw.length - 1) && blockOf(from) !== blockOf(to - 1)) return { range: range(from, from + raw.length) }
     if (to > from && !isNextTo && to - from < raw.length + 400 && (!found.length || blockOf(from) === blockOf(to - 1))) return { range: range(from, to), isChanged: true }
   }
   if (found.length > 1 && c.section) found = found.filter(isUnder)
