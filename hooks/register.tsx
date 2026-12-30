@@ -36,7 +36,7 @@ async function look($: EngineInterface, at: { at: string; url: string }, asks: s
   return ask => known.get(key(ask))?.to ?? null
 }
 
-async function answers($: EngineInterface, url: string): Promise<boolean> {
+async function isAnswering($: EngineInterface, url: string): Promise<boolean> {
   try {
     return (await $.http.fetch(`${url}_health`, { timeoutMs: 3_000 })).ok
   } catch {
@@ -73,7 +73,7 @@ async function openHere($: EngineInterface, here: Here, hasMoved: boolean): Prom
     await update($, folder, () => null)
   }
   const at = await read($, folder)
-  let up = at !== null && (await answers($, at.url))
+  let up = at !== null && (await isAnswering($, at.url))
   if (!up && tries.left > 0) {
     tries.left--
     try {
@@ -87,7 +87,7 @@ async function openHere($: EngineInterface, here: Here, hasMoved: boolean): Prom
       const opened = JSON.parse(r.stdout) as { at: string; url: string }
       if (here.cwd !== cwd) return // it moved on meanwhile, and that check has the say
       await update($, folder, () => ({ at: opened.at, url: opened.url }))
-      up = await answers($, opened.url)
+      up = await isAnswering($, opened.url)
     } catch (err) {
       if (here.cwd !== cwd) return
       const why = err instanceof Error ? err.message : String(err)
@@ -112,7 +112,7 @@ function reason(r: { status: number; text: string }): string {
 type Comment = { id: string; path: string; note: string; answer?: string }
 
 /** The folder's comments: all of them, and the open ones as text for the model. */
-async function comments($: EngineInterface, url: string): Promise<{ open: Comment[]; text: string }> {
+async function commentsIn($: EngineInterface, url: string): Promise<{ open: Comment[]; text: string }> {
   const r = await $.http.fetch(`${url}_comments`, { timeoutMs: 3_000 })
   if (!r.ok) throw new Error(reason(r))
   const got = JSON.parse(r.text) as { comments: Comment[]; text: string }
@@ -123,7 +123,7 @@ async function comments($: EngineInterface, url: string): Promise<{ open: Commen
 async function ready($: EngineInterface, here: Here): Promise<{ at: string; url: string }> {
   if ((await $.session.root()) !== here.cwd) await check($, here)
   const now = await read($, folder)
-  if (now !== null && (await answers($, now.url))) return now
+  if (now !== null && (await isAnswering($, now.url))) return now
   if (here.tries.isNever) throw new Error('Vault Editor doesn\u2019t open this folder, such as the home folder, so it has no comments. Start the session in the notes\u2019 own folder.')
   here.tries.left = Math.max(here.tries.left, 1)
   await check($, here)
@@ -166,7 +166,7 @@ export const register: Register = on => {
 
   on('tool.run', { tool: 'mcp__vault-editor__read_comments' }, async $ => {
     try {
-      const { open, text } = await comments($, (await ready($, here)).url)
+      const { open, text } = await commentsIn($, (await ready($, here)).url)
       open.forEach(c => told.add(c.id))
       return { result: open.length ? `${text}\n\n---\n${AFTER}` : 'There are no open comments.' }
     } catch (err) {
@@ -199,7 +199,7 @@ export const register: Register = on => {
       // Usually a moment. When the reader is slow to start, the message goes first and the note comes with the next one.
       if ((await $.session.root()) !== here.cwd) await Promise.race([check($, here), $.clock.sleep(1_000)])
       const at = (await read($, isUp)) ? await read($, folder) : null
-      const open = at === null ? [] : (await comments($, at.url)).open
+      const open = at === null ? [] : (await commentsIn($, at.url)).open
       if (open.some(c => !told.has(c.id))) {
         const pages = [...new Set(open.map(c => c.path))]
         note = `The user has ${open.length} open comment${open.length === 1 ? '' : 's'} in Vault Editor, on ${pages.slice(0, 5).map(p => JSON.stringify(p)).join(', ')}${pages.length > 5 ? ' and other pages' : ''}. `
