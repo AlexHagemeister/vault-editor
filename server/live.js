@@ -46,6 +46,7 @@ addEventListener('scroll', () => { if (marks.length) drawNews() }, { passive: tr
 /** Draws the page's new text. Blocks that are the same stay the same elements, so what is open or on screen stays so.
  * `got` is what the reader knows was seen. */
 function redraw(fresh, got) {
+  article.querySelectorAll('.which').forEach(e => e.remove())  // or the box has another name than in the new text
   wrapLoose(article)
   wrapLoose(fresh)
   const was = blocks(article), now = blocks(fresh)

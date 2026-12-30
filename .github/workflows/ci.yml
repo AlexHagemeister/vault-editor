@@ -43,6 +43,9 @@ jobs:
       - name: Test how changes are found
         run: node --test tests/changes.mjs
 
+      - name: Test where the marks of comments go
+        run: node --test tests/marks.mjs
+
       - name: Check and test the plugin
         run: |
           claude plugin validate .

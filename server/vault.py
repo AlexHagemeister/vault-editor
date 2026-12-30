@@ -7,7 +7,7 @@ import urllib.parse as U
 from bisect import bisect_left
 
 import myst
-from render import IMAGES, anchor, drawer, excerpt, named_links, piece
+from render import IMAGES, anchor, drawer, excerpt, named_links, piece, slug
 
 HOME = os.environ.get('VAULT_EDITOR_HOME') or os.path.expanduser('~/.claude/vault-editor')
 PAGES = ('.md', '.markdown')
@@ -15,6 +15,16 @@ SHOWN = PAGES + IMAGES + ('.pdf',)
 SKIP = {'node_modules', 'venv', 'site-packages', '__pycache__', 'worktrees'}
 BIG = 4_000_000
 CONFIG = '.vault-editor.json'
+# Files that a link on a MyST page may name though they aren't shown here, and what each kind is. An ending that isn't in this list, or a
+# name that says it has to do with keys or settings, counts as a file that isn't there, so a page can't be used to find out about those.
+UNSHOWN = {end: what for what, ends in {
+    'A notebook': 'ipynb', 'A web page': 'html htm', 'LaTeX': 'tex', 'A bibliography': 'bib', 'A table of data': 'csv tsv', 'Plain text': 'txt rst',
+    'A video': 'mp4 mov webm m4v avi', 'A sound': 'mp3 wav m4a ogg flac', 'A picture': 'tif tiff eps ai psd heic bmp avif', 'A document': 'docx pptx xlsx odt epub',
+    'An archive': 'zip gz', 'Code': 'py js mjs ts tsx jsx css r jl c h cpp rs go java rb sh sql'}.items() for end in ends.split()}
+PRIVATE = re.compile(r'secret|credential|passw|passphrase|passcode|pwd|setting|config|private|recovery|backup.?code|seed.?phrase|mnemonic|wallet|cookie|login'
+                     r'|token(?!i[sz])|auth(?!or)|(?<![a-z])(?:(?:api|my|ssh|auth|access|host|sign|signing|deploy|license|public)?keys?|rsa|dsa|ecdsa|ed25519|env|conf|otp|mfa|pin|certs?)(?![a-z])')
+# Every MyST project has this one, by this name, so that it is there says nothing.
+MYST_FILE = 'myst.yml'
 # Versions a save replaced are kept for a month, the last KEEP of each page.
 FORGET = 30 * 86400
 KEEP = 50
@@ -36,6 +46,15 @@ def is_page(rel):
     return rel.lower().endswith(PAGES)
 
 
+def unshown_kind(rel):
+    """What to call a file that isn't shown here, by its path in the folder, or None if a page may not be told of it."""
+    *folders, name = rel.split('/')
+    # apiKeys is two words.
+    if any(p.startswith('.') or p.lower() in SKIP for p in (*folders, name)) or PRIVATE.search(re.sub('(?<=[a-z])(?=[A-Z])', ' ', rel).lower()):
+        return None
+    return 'The settings of a MyST project' if name == MYST_FILE else UNSHOWN.get(os.path.splitext(name)[1][1:].lower())
+
+
 def bare(path):
     return re.sub(r'\.(md|markdown)$', '', path, flags=re.I)
 
@@ -43,6 +62,11 @@ def bare(path):
 def alike(path):
     """A path as it is compared: capitals don't matter, and an accent is one letter however it was typed."""
     return unicodedata.normalize('NFC', path).lower()
+
+
+def folded(path):
+    """A path with every letter that some disk takes for another made one: capitals, but also a long s and an s, or \ufb01 and fi."""
+    return unicodedata.normalize('NFC', unicodedata.normalize('NFD', path).casefold())
 
 
 def stem(path):
@@ -105,7 +129,7 @@ def read(path):
 
 def same(path):
     """A path on disk as it is compared, with links on disk followed."""
-    return alike(os.path.realpath(path))
+    return folded(os.path.realpath(path))
 
 
 def settings_lock(at, page):
@@ -174,6 +198,7 @@ class Doc:
         self.low = text.lower()
         # The file names its links point at, to find what links to a page.
         self.targets = {stem(U.unquote(t)) for some in LINK.findall(text) for t in some if t}
+        self.names = self.known = None  # its labels and headings, from when a page first asks for one. See Folder.labels and Folder.known
 
 
 class Folder:
@@ -182,9 +207,13 @@ class Folder:
     def __init__(self, name, root):
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
+        self.listed = set()  # the paths of the files that may be shown, as the disk has them
+        self.spelled = None, {}  # the same by their folded spelling. See `on_disk`
         self.lock = threading.Lock()
         self.listings = 0  # goes up when a file comes or goes, since links may then lead elsewhere
         self.inside = {}  # for each page, the files it was last drawn from and how they were then
+        self.labeled_in = None, {}, {}  # see `labels`
+        self.loose, self.others = [], (None, {})  # the files of the kinds in UNSHOWN, and those of them that a page may name. See `unshown`
 
     def full(self, rel):
         return os.path.join(self.root, rel)
@@ -194,24 +223,36 @@ class Folder:
         with self.lock:
             if time.time() - self.scanned < age:
                 return
-            names, docs = {}, {}
+            names, docs, loose, listed, links = {}, {}, [], set(), []
+
+            def keep(full, rel):
+                try:
+                    s = os.stat(full)
+                    if is_page(rel) and s.st_size < BIG:
+                        old = self._docs.get(rel)
+                        docs[rel] = old if old and old.stamp == s.st_mtime else Doc(full, rel, s.st_mtime)
+                    names.setdefault(stem(rel), []).append(rel)
+                    listed.add(rel)
+                except OSError:
+                    pass  # gone since it was listed
             for d, subs, files in os.walk(self.root):
                 subs[:] = [s for s in subs if s == '.claude' or not (s.startswith('.') or s in SKIP)]
                 for n in files:
                     full = os.path.join(d, n)
                     rel = os.path.relpath(full, self.root)
-                    # A link on disk may lead out of the folder.
-                    if not allowed(rel) or (os.path.islink(full) and not self.at_path(rel)):
-                        continue
-                    try:
-                        s = os.stat(full)
-                        if is_page(rel) and s.st_size < BIG:
-                            old = self._docs.get(rel)
-                            docs[rel] = old if old and old.stamp == s.st_mtime else Doc(full, rel, s.st_mtime)
-                        names.setdefault(stem(rel), []).append(rel)
-                    except OSError:
-                        pass  # gone since it was listed
+                    if n.rpartition('.')[2].lower() in UNSHOWN or n == MYST_FILE:
+                        loose.append(rel)
+                    elif allowed(rel):
+                        links.append((full, rel)) if os.path.islink(full) else keep(full, rel)
+            # A link on disk may lead out of the folder. They come last, since what they lead to is mostly listed by then.
+            self.listed = listed
+            for full, rel in [link for link in links if self.at_path(link[1])]:
+                keep(full, rel)
             self.listings += names != self.names
+            if docs == self._docs:
+                docs = self._docs  # so that `labels` can tell that nothing changed
+            if loose != self.loose:
+                self.loose = loose
             self.names, self._docs, self.scanned = names, docs, time.time()
 
     def docs(self):
@@ -219,19 +260,53 @@ class Folder:
         return self._docs
 
     def at_path(self, path):
-        """The file at a path from the root, or None if it isn't there or may not be shown."""
+        """The file at a path from the root, spelled as on disk, or None if it isn't there or may not be shown."""
+        if '\0' in path:  # no file has it in its name, and newer Pythons fail on it
+            return None
         for end in ('', '.md'):
             full = os.path.realpath(self.full(path + end))
             rel = os.path.relpath(full, self.root)
-            if os.path.isfile(full) and not rel.startswith('..') and allowed(rel):
-                return rel
+            if not rel.startswith('..') and allowed(rel) and os.path.isfile(full):
+                # Many disks answer to other letters too. What may be shown or edited goes by the name the file really has.
+                rel = self.on_disk(rel)
+                return rel if rel and allowed(rel) else None
         return None
+
+    def on_disk(self, rel):
+        """The path of a file that is there, spelled as the disk has it, or None if that can't be told."""
+        listed = self.listed
+        if rel in listed:
+            return rel
+        if self.spelled[0] is not listed:
+            by = {}
+            for p in listed:
+                by.setdefault(folded(p), []).append(p)
+            self.spelled = listed, by
+        try:
+            for p in self.spelled[1].get(folded(rel), []):
+                if os.path.samefile(self.full(p), self.full(rel)):
+                    return p
+        except OSError:
+            pass  # moved since it was listed
+        # It is new, or in a folder that isn't listed.
+        at = ''
+        for part in rel.split('/'):
+            here = self.full(at)
+            try:
+                names = os.listdir(here)
+                if part not in names:
+                    part = next(n for n in names if folded(n) == folded(part) and os.path.samefile(os.path.join(here, n), os.path.join(here, part)))
+            except (OSError, StopIteration):
+                return None
+            at = os.path.join(at, part)
+        return at
 
     def resolve(self, target, page='', is_wiki=False):
         """The file a link on `page` names, or None. A [[name]] is a file at the top first; a [path](name) starts beside the page."""
         t = U.unquote(target).split('#')[0].strip()
         if not t:
             return page or None
+        self.scan(30)
         tail = ''
         if is_wiki and '/' not in t:
             at_top = self.at(t)
@@ -243,26 +318,113 @@ class Folder:
             found = (self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t))) if t.startswith('.') else None
                      ) or self.at_path(t.lstrip('/')) or self.at_path(os.path.normpath(os.path.join(os.path.dirname(page), t)))
             if found:
-                return self.as_named(found)
+                return found
         elif not is_wiki and os.path.splitext(t)[1]:
             beside = self.at_path(os.path.join(os.path.dirname(page), t))
             if beside:
                 return beside
-        self.scan(30)
         same_name = [p for p in self.names.get(stem(t), []) if ('/' + alike(bare(p))).endswith(tail)]
         # As in Obsidian: the nearest one below the page's own folder, or else the one nearest the top.
         beside = os.path.dirname(page) + '/'
         return min(same_name, key=lambda p: (not is_page(p), not p.startswith(beside), p.count('/'), p)) if same_name else None
 
-    def at(self, path):
-        """The file at a path, as at_path gives it, spelled as on disk."""
-        rel = self.at_path(path)
-        return rel and self.as_named(rel)
+    def unshown(self, target, page):
+        """The path of a file that a link on `page` names and that isn't shown here, and what it is. None if it isn't there, or if a page may
+        not be told of it: outside the folder, in a hidden one, or about keys or settings. Only the files that `scan` listed are looked
+        at, by the names the disk has for them, since some disks answer to other letters too: a long s for an s, or \ufb01 for fi."""
+        t = U.unquote(target).split('#')[0].strip()
+        self.scan()
+        if self.others[0] is not self.loose:
+            self.others = self.loose, {alike(rel): rel for rel in self.loose if unshown_kind(rel)}
+        listed = self.others[1]
+        for path in (os.path.join(os.path.dirname(page), t), t):
+            rel = listed.get(alike(os.path.normpath(path.lstrip('/')))) if t else None
+            # A link on disk counts as what it leads to.
+            real = rel and listed.get(alike(os.path.relpath(os.path.realpath(self.full(rel)), self.root)))
+            if real and os.path.isfile(self.full(real)):
+                return rel, unshown_kind(real)
+        return None
 
-    def as_named(self, rel):
-        """A path the way the disk spells it. Some disks answer to any capitals."""
+    def labels(self):
+        """The pages that may have each label, and those that may have each heading. Kept until a page changes. Pages are only gone
+        through for it once a MyST page asks for a label it doesn't have itself."""
+        docs = self.docs()
+        if self.labeled_in[0] is not docs:
+            both, draw = ({}, {}), self.drawer('', ('',), self.fresh(), is_alone=True)
+            for rel, doc in docs.items():
+                doc.names = doc.names or myst.names_in(doc.low, draw)
+                for names, pages in zip(doc.names, both):
+                    for name in names:
+                        pages.setdefault(name, []).append(rel)
+            self.labeled_in = docs, *both
+        return self.labeled_in[1:]
+
+    def may_have(self, label):
+        """The pages that may have a label, and those that may have a heading of that name."""
+        labels, headings = self.labels()
+        name = myst.one_name(label)
+        # Each of several pictures in a figure has the figure's label and a letter.
+        some = labels.get(name, []) + (labels.get(name[:-2], []) if re.search('-[a-z]$', name) else [])
+        # The second heading of a name has a number after it.
+        heading = slug(label)
+        return sorted(set(some)), sorted({*headings.get(heading, []), *headings.get(re.sub(r'-\d+$', '', heading), [])})
+
+    def known(self, rel):
+        """What the labels and headings of a page are on, as `number` in myst.py has it. Kept until the page changes."""
+        doc = self.docs().get(rel)
+        if not doc:
+            return {'labels': {}, 'headings': {}}
+        if not doc.known:
+            labels, headings = {}, {}
+            try:
+                props, text = properties(read(self.full(rel)))
+                found = myst.survey(self.drawer(rel, (rel,), self.fresh(), is_alone=True), text, 'words')
+                labels, headings = found['labels'], found['headings']
+                if not myst.is_myst(text):  # its labels are on formulas and code, which have no id when it is drawn
+                    labels = {name: ('', *on[1:]) for name, on in labels.items()}
+                own = re.search(r'^label:[ \t]*(\S.*)$', props, re.M)
+                own = own and myst.one_name(myst.uncommented(own[1]))
+                if own:  # the page's own label, which leads to its top
+                    title = title_of(props, text, rel)
+                    labels = {**labels, own: ('', title, '', title)}
+            except OSError:  # it may be readable the next time
+                return {'labels': {}, 'headings': {}}
+            except Exception:  # a page that can't be drawn has nothing to link to
+                pass
+            doc.known = {'labels': labels, 'headings': headings}
+        return doc.known
+
+    def place(self, rel, name):
+        """The id that a label or a heading has on a page, '' for the page itself, or None if it has no such thing."""
+        known = self.known(rel)
+        on = known['labels'].get(myst.one_name(name)) or known['headings'].get(slug(name))
+        return on and on[0] if name[:1] != '^' else None
+
+    def labeled(self, label, page):
+        """Where a label leads that `page` doesn't have itself: the address of a page, its path, what the label is on there (as in `known`),
+        and another page that has it too, if any. Or None. A label comes before a heading of that name, and the nearest page
+        first, by how many folders are in between, and then by name."""
+        def far(other):
+            return os.path.relpath('/' + other, '/' + os.path.dirname(page)).count('/'), other
+        if label.startswith('^') or not slug(label):
+            return None
+        for kind, name, pages in zip(('labels', 'headings'), (myst.one_name(label), slug(label)), self.may_have(label)):
+            found = []
+            for other in sorted(pages, key=far):
+                on = self.known(other)[kind].get(name)
+                if on and (other != page or not on[0]):
+                    found.append((other, on))
+                if len(found) == 2:
+                    break
+            if found:
+                (rel, on), *more = found
+                return self.url(rel), rel, on, more[0][0] if more else ''
+        return None
+
+    def at(self, path):
+        """What at_path gives, for a path from outside. The files are listed first, which makes that quick."""
         self.scan(30)
-        return next((p for p in self.names.get(stem(rel), []) if alike(p) == alike(rel)), rel)
+        return self.at_path(path)
 
     def from_chat(self, target, is_wiki, at):
         """The address of the page a link in a chat message names, or None. `at` is where the session is in this folder."""
@@ -270,7 +432,9 @@ class Folder:
             rel = self.resolve(target, os.path.join(at, '_'), True)
         else:
             path = re.sub(r':\d+(-\d+)?$', '', U.unquote(target).split('#')[0])
-            if os.path.isabs(path):
+            if '\0' in path:
+                tries = []
+            elif os.path.isabs(path):
                 tries = [os.path.relpath(os.path.realpath(path), self.root)]
             else:
                 tries = [os.path.normpath(os.path.join(at, path)), os.path.normpath(path)]
@@ -305,6 +469,12 @@ class Folder:
         return version(repr((self.listings, sorted(now.items()))).encode())[:16]
 
     def state(self, rel):
+        if rel[0] == '\1':  # a file that isn't shown, from `drawer`
+            return self.unshown(*rel[1:].split('\0', 1)[::-1])
+        if rel[0] == '\0':  # a label, from there too
+            docs = self.docs()
+            # As they were when they were last listed, since that is what `known` goes by.
+            return [(p, docs[p].stamp) for p in dict.fromkeys(sum(self.may_have(rel[1:]), [])) if p in docs]
         try:
             s = os.stat(self.full(rel))
             return s.st_mtime_ns, s.st_size
@@ -388,8 +558,9 @@ class Folder:
     def fresh():
         return {'left': MOST_EMBEDS, 'room': MOST_EMBEDDED, 'files': {}}
 
-    def drawer(self, rel, above, shared):
-        """What turns markdown on the page `rel` into HTML, with its links and embedded pages. See `render`."""
+    def drawer(self, rel, above, shared, is_alone=False):
+        """What turns markdown on the page `rel` into HTML, with its links and embedded pages. See `render`. With `is_alone`, labels on
+        other pages aren't looked for, so that two pages that name each other come to an end."""
         def find(target, is_wiki):
             to = self.resolve(target, rel, is_wiki)
             return (to, self.url(to)) if to else None
@@ -412,7 +583,21 @@ class Folder:
         def title(to):
             doc = self.docs().get(to)
             return doc.title if doc else bare(os.path.basename(to))
-        return drawer(find, embed, title)
+
+        found = {}
+
+        def label(name):
+            if name not in found:
+                # The page changes when one that has the label does, or when another gets it.
+                shared['files']['\0' + name] = self.state('\0' + name)
+                found[name] = self.labeled(name, rel)
+            return found[name]
+
+        def unshown(target):
+            # The page also changes when the file comes or goes.
+            got = shared['files'][f'\1{rel}\0{target}'] = self.unshown(target, rel)
+            return got
+        return drawer(find, embed, title, *((None, None) if is_alone else (label, unshown)), self.place)
 
     def pieces(self, rel, asked):
         """Parts of a page being edited, as HTML, for the editor to show in place of their markdown: {"pieces": [{"text",

@@ -12,7 +12,7 @@ from urllib.parse import unquote
 
 from formula import to_mathml
 from mistune.util import striptags
-from render import CALLOUTS, IMAGES, Page, slug
+from render import CALLOUTS, IMAGES, Page, data_to, slug
 
 ROLES = 'ref numref eq doc download button term abbr abbreviation math sub subscript sup superscript kbd keyboard u underline del delete sc smallcaps'
 ROLE = r'\{(?P<role_name>' + ROLES.replace(' ', '|') + r')\}(?P<ticks>`{1,3})(?!`)(?P<role_text>[^`]{1,2000})(?P=ticks)(?!`)'
@@ -22,6 +22,8 @@ TARGET = r'^ {0,3}\((?P<label_name>[^\s()]{1,200})\)=[ \t]*(?:\n|$)'
 # A comment, and where a page is cut into parts.
 COMMENT = r'^ {0,3}%(?!%)[^\n]*(?:\n|$)'
 CUT = r'^ {0,3}\+\+\+(?:[ \t][^\n]*)?(?:\n|$)'
+# A formula with a label after it. As a paragraph of its own, or the $$ at its end would start another formula.
+LABELED_FORMULA = r'^ {0,3}\$\$[^$]{1,5000}?\$\$[ \t]*\([^\s()]{1,200}\)[ \t]*(?:\n|$)'
 # For `is_myst`: a quick look, signs of MyST within a line, code there with the role before it, and the start of a list's item or a footnote.
 MAYBE = re.compile(r'(?::::|```|~~~)[ \t]*\{|\)=|\}`|\[\]\(#')
 IN_LINE = re.compile(r'\{(?:' + ROLES.replace(' ', '|') + r')\}`+[^`]|\[\]\(#')
@@ -32,6 +34,14 @@ UNREAD = re.compile(rf'^(?:({START}(`{{3,}}(?=[^`\n]*$)|~{{3,}})[^\n]*)(?:.*?\n[
 # The start of a block, up to its }, for `survey` to write in where on the page it is, as this option.
 HEAD = re.compile(rf'^{START}(?::{{3,}}|`{{3,}}|~{{3,}})[ \t]*\{{[^}}\n]+(?=\}})', re.M)
 AT = 'at-in-page'
+# For `names_in`: a label on a line of its own, as an option, or in the head of a block; one of a formula; a heading, in both ways to write
+# one, and what makes it more than words; and what a link or a footnote by name leads to.
+NAMED = re.compile(rf'^{START}(?:#\|[ \t]*)?(?:\(([^\s()]{{1,200}})\)=|:?(?:label|name):[ \t]+(\S[^\n]{{0,300}})|(?::{{3,}}|`{{3,}}|~{{3,}})[ \t]*\{{([^}}\n]{{1,500}})\}})', re.M)
+EQUATION = re.compile(r'\$\$[ \t]*\(([^\s()]{1,200})\)[ \t]*$|\\label\{([^{}\n]{1,200})\}', re.M)
+ODD = re.compile(r'[*_<>\[\]{}$&\\^~=%]|https?:')
+DEFINED = re.compile(r'^ {0,3}\[[^\]\n]+\]:[^\n]*', re.M)
+CELL = re.compile(r'(?:#\|[^\n]*\n){0,30}?#\|[ \t]*label:[ \t]*(\S[^\n]*)')
+HEADED = re.compile(rf'^{START}#{{1,6}}[ \t]+(\S[^\n]{{0,500}})|^ {{0,3}}(\S[^\n]{{0,500}})\n {{0,3}}(?:=+|-+)[ \t]*$', re.M)
 
 NOTES = 'note tip hint important attention caution warning danger error seealso'.split()
 TABLES = 'table list-table csv-table'.split()
@@ -42,6 +52,8 @@ SMALL = {'sub': 'sub', 'subscript': 'sub', 'sup': 'sup', 'superscript': 'sup', '
 PICTURES = re.compile(r'(?:\s|!\[[^\]\n]*\]\([^)\n]*\)|!\[\[[^\]\n]*\]\]|<img\b[^>]*>)+$')
 PICTURE = re.compile(r'!\[|<img\b')
 NO = ('false', 'no', 'off', '0')
+# An address that starts with what kind it is.
+OUT = re.compile('[a-z][a-z0-9+.-]+:', re.I)
 
 
 def is_myst(text):
@@ -64,6 +76,50 @@ def is_myst(text):
         if IN_LINE.search(CODE_IN_LINE.sub(r'\1`x', line)):
             found = 'words'
     return found
+
+
+def names_in(low, draw):
+    """The labels and the headings that a page may have, from its text in small letters. Quick, for every page of a folder at once:
+    some may only be in code, which `survey` tells. Only a heading with more than words in it is drawn, with `draw`."""
+    labels, headings, odd = set(), set(), []
+    for label, option, head in NAMED.findall(low) if ')=' in low or 'label' in low or 'name' in low or '{' in low else ():
+        options = read_head(head)[1] if head else {}
+        labels |= {one_name(label or option or options.get('label') or options.get('name') or ''), one_name(uncommented(option))}
+    if '$$' in low or '\\label' in low:
+        labels |= {one_name(a or b) for a, b in EQUATION.findall(low)}
+    for heading, underlined in HEADED.findall(low):
+        heading = heading or underlined
+        if ODD.search(CODE_IN_LINE.sub(r'\1', heading)):
+            odd.append(heading)
+        else:
+            headings |= heading_names(heading.replace('`', ''))
+    if odd:
+        try:
+            # With the addresses and footnotes that they may name.
+            headings |= set(survey(draw, '\n\n'.join([f'# {h}' for h in odd] + DEFINED.findall(low)), 'words')['headings'])
+        except Exception:  # then a link to one of these isn't found
+            pass
+    return labels - {''}, headings
+
+
+def one_name(label):
+    """A label as MyST compares it: capitals, quotes, and how much space is in it don't matter. Everything else does."""
+    return ' '.join(re.sub('[\'\u2018\u2019"\u201c\u201d]', '', label).lower().split())
+
+
+def uncommented(value):
+    """A value in YAML without the quotes around it or the comment after it."""
+    quoted = re.match(r'''(["'])(.*?)\1\s*(?:#.*)?$''', value)
+    return quoted[2] if quoted else re.sub(r'(?:^|\s+)#.*', '', value)
+
+
+def heading_names(says):
+    """What a link may call a heading by: the id it has here, and MyST's, with a dash for each sign, with or without its quotes."""
+    names = {slug(html.escape(says)) or 'section'}
+    for text in (says, re.sub('[\'\u2018\u2019"\u201c\u201d]', '', says)):
+        if re.search('[a-zA-Z0-9]', text):
+            names.add(re.sub('-+', '-', re.sub('^(?=[0-9-])', 'id-', re.sub('[^a-z0-9-]', '-', text.strip().lower()))).strip('-'))
+    return names
 
 
 # ---- Reading a block ----
@@ -119,7 +175,7 @@ def read_options(body):
             m = re.match(r'([\w-]+):(?:\s+(.*))?$', line)
             if m:
                 last = m[1]
-                options[last] = re.sub(r'''^(["'])(.*)\1$''', r'\2', (m[2] or '').strip())
+                options[last] = uncommented((m[2] or '').strip()) if last in ('label', 'name') else re.sub(r'''^(["'])(.*)\1$''', r'\2', (m[2] or '').strip())
             elif last:
                 options[last] = f'{options[last]} {line.strip()}'.strip()
             elif line.strip():
@@ -154,6 +210,8 @@ def parse_directive(parser, m, state):
     block = Block(parser, state, m['fence_head'], arg, body, fence[0] != ':')
     made = MAKE.get(block.name, make_other)(block)
     label = block.option('label', 'name')
+    if not label and block.name == 'code-cell' and CELL.match(block.body):
+        label = uncommented(CELL.match(block.body)[1])
     if label:
         made = made if made['type'] in OURS else token('box', [made], look='group')
         made['attrs']['label'] = label
@@ -168,6 +226,11 @@ def parse_fence(parser, m, state):
 
 def parse_target(parser, m, state):
     state.append_token({'type': 'target', 'raw': m['label_name']})
+    return m.end()
+
+
+def parse_labeled_formula(parser, m, state):
+    state.append_token({'type': 'paragraph', 'text': m[0].strip()})
     return m.end()
 
 
@@ -333,7 +396,7 @@ def make_other(b):
     """A block that isn't known here: its name, and all that is in it."""
     options = ' \u00b7 '.join(f'{k}: {v}' if v else k for k, v in b.options.items())
     inside = [{'type': 'block_code', 'raw': b.body.rstrip('\n') + '\n'}] if b.is_code and b.body.strip() else b.parse()
-    return token('box', [{'type': 'called', 'raw': b.name, 'attrs': {'options': options}}] + extra(b) + inside, look='other')
+    return token('box', [{'type': 'called', 'raw': b.name, 'attrs': {'options': options, 'title': b.arg}}] + extra(b) + inside, look='other')
 
 
 MAKE = {**dict.fromkeys(['figure', 'image'] + TABLES, make_figure), **dict.fromkeys(NOTES + ['admonition', 'dropdown'], make_note),
@@ -356,6 +419,8 @@ def number(md, state):
     env, page = state.env, md.renderer
     counts = env.setdefault('counts', {})
     page.labels, page.headings = env.setdefault('labels', {}), env.setdefault('headings', {})
+    headings = []
+    taken = {label[0] for label in page.labels.values()}
 
     def plain(text):
         return html.unescape(striptags(page(md.inline(text, {'ref_links': {}}), state))).strip()
@@ -369,13 +434,12 @@ def number(md, state):
             if kind == 'target':
                 waiting.append(t['raw'])
                 continue
-            attrs = t.get('attrs') or {}
-            names = waiting + ([attrs.pop('label')] if kind != 'heading' and 'label' in attrs else [])
-            waiting, says, n, title = [], '', '', ''
+            attrs = t['attrs'] = t.get('attrs') or {}  # its own, since an id may go in
+            names = [name for name in waiting + ([attrs.pop('label')] if kind != 'heading' and 'label' in attrs else []) if slug(name)]
+            waiting, id, says, n, title = [], '', '', '', ''
             if kind == 'heading':
                 says = title = plain(t['text'])
-                own = slug(html.escape(says))
-                page.headings.setdefault(own, says)
+                headings.append((t, says))
             elif kind == 'figure':
                 at = attrs.pop('at', '')
                 if 'starts' in env and at.isdecimal():
@@ -386,30 +450,63 @@ def number(md, state):
                 caption['attrs']['number'] = says if caption['children'] or names else ''
                 says = says or title
                 if names:
+                    id = page_id(names)
                     # Each of several pictures has a letter.
                     several = [p for c in t['children'] if c['type'] == 'paragraph' for p in PICTURE.findall(c['text'])]
                     for j in range(len(several) if 1 < len(several) < 27 else 0):
-                        page.labels.setdefault(slug(f'{names[-1]}-{chr(97 + j)}'), (slug(names[0]), says + chr(97 + j), n + chr(97 + j), title))
-            elif 'formula' in (kind, *(c['type'] for c in t.get('children', ())[:1])):
+                        page.labels.setdefault(one_name(f'{names[-1]}-{chr(97 + j)}'), (id, says + chr(97 + j), n + chr(97 + j), title))
+            elif 'formula' in (kind, *(c['type'] for c in t.get('children', ())[:1])) or kind == 'paragraph' and re.match(r'\s*(?:\$\$|\\begin\{)', t.get('text', '')):
                 says = 'the formula'
+                names += [a or b for a, b in EQUATION.findall(t.get('raw') or t.get('text', ''))]
             elif kind == 'callout' and names:
                 says = title = plain(attrs['words'])
+            elif kind in ('block_code', 'box'):
+                what, title, options = called(t)
+                if kind == 'block_code':  # a block that is shown as code
+                    label = options.get('label') or options.get('name')
+                    names += [label] if label else []
+                title = plain(title) if names and title else ''
+                says = title
+                if what == 'exercise' and not {'nonumber', 'unnumbered'} & options.keys() and options.get('enumerated', '').lower() not in NO:
+                    says, n = count({'kind': what, 'number': None}, None, names)
             names = [name for name in names if slug(name)]
             if names:
-                id = slug(names[0])
+                id = id or page_id(names)
                 for name in names:
-                    page.labels.setdefault(slug(name), (id, says or name, n, title or name))
+                    page.labels.setdefault(one_name(name), (id, says or name, n, title or name))
                 if kind == 'heading':
                     t['attrs']['label'] = id
                 elif kind in OURS:
                     attrs['id'] = id
                 else:
                     tokens[i] = token('box', [t], id=id)
-                if kind != 'heading' or own != id:
-                    page.ids.setdefault(id, 0)  # so that no heading takes it
             walk(t.get('children', ()), n if kind == 'figure' else around)
 
     letters = {}
+
+    def called(t):
+        """The name, title and options of a block that isn't drawn as what it is."""
+        if t['type'] == 'block_code':
+            m = re.match(r'\{([^}\n]+)\}[ \t]*(.*)', (t.get('attrs') or {}).get('info') or '')
+            name, options = read_head(m[1]) if m else ('', {})
+            return (name, m[2].strip(), {**options, **read_options(t['raw'])[0]}) if name else ('', '', {})
+        first = next(iter(t['children']), {})
+        if first.get('type') != 'called':
+            return '', '', {}
+        return first['raw'], first['attrs']['title'], dict((part + ': ').split(': ', 1) for part in first['attrs']['options'].split(' \u00b7 '))
+
+    def page_id(names):
+        """The id of what has these labels. No other label's thing has it, also when only signs tell the two labels apart."""
+        new = next((name for name in names if one_name(name) not in page.labels), None)
+        if new is None:
+            return page.labels[one_name(names[0])][0]
+        id = base = slug(new)
+        while id in taken:
+            again[base] = again.get(base, 1) + 1
+            id = f'{base}-{again[base]}'
+        taken.add(id)
+        return id
+    again = {}
 
     def count(attrs, around, names):
         kind, n = attrs['kind'], attrs['number']
@@ -421,14 +518,31 @@ def number(md, state):
             n = str(counts[kind])
         return (f'{kind.capitalize()} {n}' if n else ''), n
 
-    walk(state.tokens)
+    page.is_counting = True
+    try:
+        walk(state.tokens)
+    finally:
+        page.is_counting = False
+    # No heading takes the id of a label, unless the label is its own. Then what each may be called by: first of all its id.
+    times, more = dict.fromkeys(taken, 0), []
+    for t, says in headings:
+        own = slug(html.escape(says)) or 'section'
+        times[own] = times.get(own, -1) + (own != t['attrs'].get('label'))
+        end = f'-{times[own]}' if times[own] and own != t['attrs'].get('label') else ''
+        t['attrs']['own'] = own + end
+        page.headings.setdefault(own + end, (own + end, says, '', says))
+        more += [(name, own + end, says) for name in heading_names(says)] + [(name + end, own + end, says) for name in heading_names(says) if end]
+    for name, id, says in more:
+        page.headings.setdefault(name, (id, says, '', says))
+    page.ids.update(times)
     if env.get('only_count'):
         state.tokens = []
 
 
-def survey(draw, text):
-    """What `draw` needs to know of a page to draw a part of it by itself, or None without MyST."""
-    kind = is_myst(text)
+def survey(draw, text, least=''):
+    """What `draw` needs to know of a page to draw a part of it by itself, or None without MyST. With `least`, a page without it is
+    gone through too, as one that has that."""
+    kind = is_myst(text) or least
     if not kind:
         return None
     env = {'myst': kind, 'only_count': True, 'labels': {}, 'headings': {}, 'counts': {}, 'starts': {}}
@@ -455,39 +569,77 @@ def brief(text):
     return text if len(text) <= 300 else text[:300].rstrip() + '\u2026'
 
 
-class MystPage(Page):
-    """Draws a page with MyST in it. `title` gives the title of the page at a path."""
-    labels, headings = {}, {}
+def made(text):
+    """For changes.js: that the words of a link are made from what it leads to, and what the page itself says there."""
+    return '' if text and not re.search('%s|{number}|{name}', text) else f' data-made="{html.escape(text)}"'
 
-    def __init__(self, find, embed=None, title=None):
+
+class MystPage(Page):
+    """Draws a page with MyST in it. `title` gives the title of the page at a path, `label` finds a label on other pages,
+    `unshown` a file that isn't shown here, and `place` the id that a label or a heading has on a page."""
+    labels, headings = {}, {}
+    is_counting = False  # while `number` goes through the page, and it isn't known yet what labels it has
+
+    def __init__(self, find, embed=None, title=None, label=None, unshown=None, place=None):
         super().__init__(find, embed)
-        self.title = title
+        self.title, self.label, self.unshown, self.place = title, label, unshown, place
 
     def named_here(self, to):
         """What a label on this page is on, or a heading by its words. As in `number`, or None."""
-        name = slug(to.lstrip('#'))
-        words = self.headings.get(name)
-        return self.labels.get(name) or ((name, words, '', words) if words else None)
+        return self.labels.get(one_name(to)) or self.headings.get(slug(to))
+
+    def named_there(self, to):
+        """The same for a label on another page, as Folder.labeled gives it, or None."""
+        return self.label(to) if self.label and not self.is_counting else None
 
     def link(self, text, url, title=None, is_wiki=False, is_embed=False):
-        if url.startswith('#') and len(url) > 1:
-            to = unquote(html.unescape(url))[1:]
-            here = self.named_here(to)
-            if here or not text:
-                return self.reference(text, to, here)
-        if not text:
-            found = self.title and not re.match(r'[a-z][a-z0-9+.-]+:', url, re.I) and self.find(url, is_wiki)
-            text = html.escape(found and brief(self.title(found[0])) or url)
-        return super().link(text, url, title, is_wiki, is_embed)
+        whole, hash, to = unquote(html.unescape(url)).rpartition('#')
+        written = url
+        if url.startswith('#') and to and (not text or to[0] != '^'):
+            return self.reference(text, to, written=url)
+        found = None
+        if not OUT.match(url):
+            found = self.find(url, is_wiki)
+            # MyST takes a label without its # too.
+            if not found and not is_wiki and not re.search('[/.#]', to) and (self.named_here(to) or self.named_there(to)):
+                return self.reference(text, to, written=url)
+            if found and hash and self.place and not self.is_counting:
+                id = self.place(found[0], to)
+                url = url if id is None else url.split('#')[0] + (id and '#' + id)
+            other = None if found else self.other(text, url)
+            if other:
+                return other
+        if not text and not OUT.match(url):
+            shown = html.escape(found and self.title and brief(self.title(found[0])) or url)
+            return super().link(shown, url, title, is_wiki, is_embed, written).replace('<a ', '<a data-made="" ', 1)
+        return super().link(text or html.escape(url), url, title, is_wiki, is_embed, written)
 
-    def reference(self, text, to, here=None):
-        here = here or self.named_here(to)
+    def other(self, text, url):
+        """The name of a file that is there but isn't shown here, or None."""
+        path, what = self.unshown and self.unshown(url) or ('', '')
+        return f'<a class="other file" {data_to(url)}{"" if text else made("")} title="{what}, which can\u2019t be opened here: {html.escape(path)}">{text or html.escape(path.split("/")[-1])}</a>' if path else None
+
+    def image(self, text, url, title=None, width='', is_wiki=False):
+        alt = html.escape(html.unescape(striptags(text)))
+        if OUT.match(url) and not re.match('https?:', url, re.I):
+            return self.link(alt, url)
+        return not self.find(url, is_wiki) and self.other(alt, url) or super().image(text, url, title, width, is_wiki)
+
+    def reference(self, text, to, here=None, written=None):
+        here, page, look = here or self.named_here(to), '', ''
+        there = None if here else self.named_there(to)
+        if there:
+            page, path, here, also = there
+            # MyST warns of a label that is on two pages, and which of them it takes depends on the order of the whole book.
+            why = f'{path}. {also} has this label too, so it may not be the one that is meant.' if also else path
+            look = f' class="pg{" unsure" if also else ""}" title="{html.escape(why)}"'
         if not here:
-            return f'<a class="dead" title="Nothing on this page has this label: {html.escape(to)}">{text or html.escape(to)}</a>'
+            return f'<a class="dead" {data_to(written or to)}{made(text)} title="No page here has this label: {html.escape(to)}">{text or html.escape(to)}</a>'
         id, says, n, title = here[0], *map(brief, here[1:])
+        words = text
         for mark, value in (('%s', n or '?'), ('{number}', n or '?'), ('{name}', title)):
             text = text.replace(mark, html.escape(value))
-        return f'<a href="#h-{html.escape(id)}">{text or html.escape(says)}</a>'
+        return f'<a {data_to(written or to)}{made(words)}{look} href="{page}{f"#h-{html.escape(id)}" if id else ""}">{text or html.escape(says)}</a>'
 
     def go(self, text, to):
         """A link to what a button or a card names: a label, or an address."""
@@ -496,11 +648,10 @@ class MystPage(Page):
             return super().link(text or html.escape(to), to) if found else self.reference(text, to.lstrip('#'))
         return self.link(text, to)
 
-    def heading(self, text, level, label='', **attrs):
-        if label and label == slug(text):
-            self.ids.setdefault(label, 0)
-            return f'<h{level} id="h-{html.escape(label)}">{text}</h{level}>\n'
-        return super().heading(text, level).replace('>', f'><span id="h-{html.escape(label)}"></span>', 1) if label else super().heading(text, level)
+    def heading(self, text, level, label='', own='', **attrs):
+        if not own:  # `number` doesn't go through footnotes
+            return super().heading(text, level)
+        return f'<h{level} id="h-{html.escape(own)}">{f"<span{named(label)}></span>" if label and label != own else ""}{text}</h{level}>\n'
 
     def role(self, raw, name, is_linked):
         text = html.escape(raw)
@@ -525,8 +676,7 @@ class MystPage(Page):
     def shot(self, raw, alt, width):
         """What a figure names: a picture, another file, or something in a notebook, which isn't here."""
         if raw[0] == '#':
-            here = self.named_here(raw)
-            what = self.reference('', raw[1:], here) if here else f'<code>{html.escape(raw)}</code>, from a notebook or another page'
+            what = self.reference('', raw[1:]) if self.named_here(raw) or self.named_there(raw[1:]) else f'<code>{html.escape(raw)}</code>, from a notebook or another page'
             return f'<p class="path">Shows {what}</p>\n'
         found = self.find(raw, False)
         if found and not found[0].lower().endswith(IMAGES):
@@ -585,7 +735,7 @@ class MystPage(Page):
             text = f'{text} {self.go("", to)}' if '<a' in text else self.go(text, to)
         return f'<p class="title">{text}</p>\n'
 
-    def called(self, raw, options):
+    def called(self, raw, options, title=''):
         return f'<p class="path">{html.escape(raw)}{f" <span>{html.escape(options)}</span>" if options else ""}</p>\n'
 
     def target(self, raw):
@@ -608,7 +758,8 @@ def words(md):
 def blocks(md):
     words(md)
     rules = [('fenced_directive', DIRECTIVE, parse_directive, 'fenced_code'), ('target', TARGET, parse_target, 'list'),
-             ('comment', COMMENT, parse_comment, 'list'), ('cut', CUT, parse_cut, 'list')]
+             ('comment', COMMENT, parse_comment, 'list'), ('cut', CUT, parse_cut, 'list'),
+             ('labeled_formula', LABELED_FORMULA, parse_labeled_formula, 'formula_block')]
     for name, pattern, parse, before in rules:
         md.block.register(name, pattern, parse, before=before)
         for some in (md.block.block_quote_rules, md.block.list_rules):

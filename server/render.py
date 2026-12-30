@@ -197,6 +197,11 @@ def split_cells(text, split=table._split_table_cells):
 table._split_table_cells = split_cells
 
 
+def data_to(url):
+    """What a link names as it is written, for changes.js: where that leads may change without a change to the page."""
+    return f'data-to="{html.escape(unquote(url))}"'
+
+
 class Page(mistune.HTMLRenderer):
     """Draws one page. `find` gives the path and address of the file a link names, or None.
     `embed` gives a page's title and HTML to show inside this one, or None to leave it a link."""
@@ -205,8 +210,8 @@ class Page(mistune.HTMLRenderer):
         super().__init__(escape=False)
         self.find, self.embed, self.ids, self.embeds = find, embed, {}, {}
 
-    def link(self, text, url, title=None, is_wiki=False, is_embed=False):
-        # `text` is already HTML.
+    def link(self, text, url, title=None, is_wiki=False, is_embed=False, written=None):
+        # `text` is already HTML. `written` is the address as the page has it, when that isn't `url`.
         if url.startswith('#'):
             return f'<a href="{html.escape(anchor(url)) or "#"}">{text}</a>'
         if re.match(r'(https?|mailto):', url, re.I):
@@ -214,7 +219,7 @@ class Page(mistune.HTMLRenderer):
         if re.match(r'[a-z][a-z0-9+.-]+:', url, re.I):
             return f'<a class="other" title="{html.escape(url)}">{text}</a>'
         found = self.find(url, is_wiki)
-        written = f'data-to="{html.escape(unquote(url))}"'  # for changes.js
+        written = data_to(written or url)
         if not found:
             return f'<a class="dead" {written} title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
@@ -229,7 +234,7 @@ class Page(mistune.HTMLRenderer):
             # Loading it would tell its host that the page was opened.
             return f'<a class="web" href="{html.escape(url)}" rel="noreferrer">{alt or "picture on the web"}</a>'
         found = self.find(url, is_wiki)
-        return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
+        return f'<img src="{found[1]}" alt="{alt}"{f" width={width}" if width else ""}>' if found else f'<a class="dead" {data_to(url)} title="No picture found: {html.escape(unquote(url))}">{alt or html.escape(url)}</a>'
 
     def paragraph(self, text):
         text, name = self.named(text)
@@ -327,9 +332,9 @@ def excerpt(body, at=''):
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
 
 
-def drawer(find, embed=None, title=None):
+def drawer(find, embed=None, title=None, label=None, unshown=None, place=None):
     """What turns markdown into HTML: a function of the text, and of the `env` mistune keeps notes and named links in.
-    `title` gives the title of the page at a path."""
+    `title` gives the title of the page at a path. `label`, `unshown` and `place` are for pages with MyST (Folder.labeled, unshown and place)."""
     import myst  # which is made of the parts above
 
     def reader(page, *more):
@@ -347,7 +352,7 @@ def drawer(find, embed=None, title=None):
         if is_myst is None:
             is_myst = myst.is_myst(text)
         if is_myst not in readers:
-            readers[is_myst] = reader(myst.MystPage(find, embed, title), {'words': myst.words, 'blocks': myst.blocks}[is_myst]) if is_myst else reader(Page(find, embed))
+            readers[is_myst] = reader(myst.MystPage(find, embed, title, label, unshown, place), {'words': myst.words, 'blocks': myst.blocks}[is_myst]) if is_myst else reader(Page(find, embed))
         md = readers[is_myst]
         state = md.block.state_cls()
         state.env.update(env or {})

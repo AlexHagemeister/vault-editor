@@ -101,6 +101,9 @@ test('Claude hears of comments once, reads them, and answers them', async ($, on
   expect(await say('more')).toContain('2 open comments')
   seen.comments = [seen.comments[0]]
   expect(await say('yes, option B')).toBe('')
+  // A reply is, though the comment was there before.
+  seen.comments = [{ id: '5', path: 'a.md', note: 'Not yet', turns: [{ note: 'x', answer: 'Fixed.' }] }]
+  expect(await say('look again')).toContain('1 open comment')
 })
 
 test('Claude is told why the comments cannot be read', async ($, on) => {

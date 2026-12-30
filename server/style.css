@@ -15,6 +15,7 @@ main table { display: block; overflow-x: auto; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 a.dead { color: var(--dead); border-bottom: 1px dashed; }
+a.unsure { border-bottom: 1px dashed; }
 a.other { color: inherit; border-bottom: 1px dotted var(--faint); }
 h1, h2, h3, h4 { line-height: 1.25; margin: 1.6em 0 .6em; }
 h1 { font-size: 1.85em; margin-top: 1em; }
@@ -137,7 +138,7 @@ figcaption > p:last-child { margin-bottom: 0; }
 .card > :is(.head, .foot) { margin: .7rem 0 0; font-size: .85em; color: var(--soft); }
 .card > .head { margin: 0 0 .5rem; }
 .box.aside { padding: .7rem 1rem; font-size: .92em; background: var(--side); border-radius: 8px; }
-.other { padding: .5rem 1rem .7rem; border: 1px dashed var(--line); border-radius: 8px; }
+.box.other { padding: .5rem 1rem .7rem; border: 1px dashed var(--line); border-radius: 8px; }
 .other > .path { margin-bottom: .4em; }
 .other > .path span { margin-left: .5em; }
 .callout[data-kind=plain] { --kind: var(--line); background: none; border: 1px solid var(--line); }
@@ -169,6 +170,8 @@ figcaption > p:last-child { margin-bottom: 0; }
 div.was, .was > td > div { margin: .5em 0; padding: .4rem .8rem; border: 1px dashed var(--faint); border-radius: 6px; background: var(--side); color: var(--soft); font-size: 15px; font-weight: normal; line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 div.was, .was > td > div { max-height: 60vh; overflow: auto; }
 .was .path { display: block; }
+.which { color: var(--text); }
+details[open] > summary > .which { display: none; }
 .was div + div { margin-top: .35em; }
 .was .code { font: .86em/1.5 var(--mono); }
 ::highlight(added) { background: color-mix(in srgb, var(--link) 25%, transparent); }
@@ -246,6 +249,7 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 #tray .answer::before { content: 'Claude: '; color: var(--faint); }
 #tray li { padding: .6em 0; border-bottom: 1px solid var(--line); }
 #tray li:last-child { border: 0; }
+#tray li:focus { outline: 2px solid var(--link); outline-offset: 4px; border-radius: 2px; }
 #tray li button { box-shadow: none; margin-right: .3rem; padding: .1em .6em; }
 #tray q, #tray .path { display: block; overflow-wrap: anywhere; }
 #tray q { color: var(--soft); border-left: 3px solid #ffd54a; padding-left: .5em; margin: .2em 0; quotes: none; }

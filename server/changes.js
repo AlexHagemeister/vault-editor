@@ -40,8 +40,8 @@ function piecesOf(root) {
   const visit = (node, piece, path, isWhole) => {
     if (node.nodeType === 3) {
       const shown = piece.isCode ? node.data : node.data.replace(/\s+/g, ' ').trim()
-      if (shown) piece.look.push(shown)
-      return void piece.parts.push([piece.isCode ? node.data : node.data.replace(/\s/g, ' '), node])
+      if (shown && !piece.isMade) piece.look.push(shown)
+      return void piece.parts.push([piece.isCode ? node.data : node.data.replace(/\s/g, ' '), node, piece.isMade])
     }
     if (node.nodeType !== 1 || node.matches('.was, .footnote-back')) return
     if (node.matches('.footnote-ref')) return void piece.look.push(`<^${node.getAttribute('data-to')}>`)  // its number depends on the ones before it
@@ -62,14 +62,19 @@ function piecesOf(root) {
       piece.links.push((node.getAttribute('src') ?? '').replace(base + '/', ''))
       say(`[picture${node.alt && ': ' + node.alt}]`)
     }
+    // A link may say what a figure or a page is called. That can change without a change here.
+    const isMade = node.hasAttribute('data-made')
+    if (isMade) { piece.look.push(node.getAttribute('data-made')); piece.isMade = true }
     for (const x of node.childNodes) visit(x, piece, path + tag + '>', isWhole)
+    if (isMade) piece.isMade = false
     if (node !== piece.el && !isItem) piece.look.push('</>')
   }
   for (const e of root.children) if (!isKept(e)) visit(e, null, '', false)
   // One with nothing of its own is only around others.
   return all.map(({ el, look, parts, links, tag, isCode }) => {
-    const raw = parts.map(([s]) => s).join('').trimEnd(), text = isCode ? raw : raw.replace(/ +/g, ' ').replace(/ ?\n ?/g, '\n').trim()
-    return { el, look: nameOf([...look, text].join('\0')), text, tag, links: links.join('\n'), raw, parts }
+    const plain = s => (isCode ? s : s.replace(/ +/g, ' ').replace(/ ?\n ?/g, '\n').trim())
+    const raw = parts.map(([s]) => s).join('').trimEnd(), text = plain(raw), own = plain(parts.filter(x => !x[2]).map(([s]) => s).join('').trimEnd())
+    return { el, look: nameOf([...look, own].join('\0')), text, tag, links: links.join('\n'), raw, parts }
   }).filter(p => p.text || p.links || p.tag === 'hr')
 }
 const keyOfPiece = p => p.look + '\n' + p.links
@@ -278,9 +283,33 @@ function mark(got) {
   }
   layer.replaceChildren(said, ...marks.map(draw))
   for (const m of marks) if (openOnes.has(key(m))) toggle(m, false)
+  nameProperties()
   drawAdded()
   if (active) marks.find(m => key(m) === wasOn)?.button.focus({ preventScroll: true })
   putMarks()
+}
+
+const isProperty = p => !!p?.el.closest('.props')
+/** Whether what a mark is about, or one piece of it, is in the box with the page's properties. */
+const isInProperties = (m, p) => (p.isOld ? m.olds.every(o => o.tag === 'tr') && (isProperty(m.before) || isProperty(m.after)) : isProperty(p))
+/** Names the properties that changed on the line of their box, so that nobody has to open it to know. */
+function nameProperties() {
+  article.querySelectorAll('.which').forEach(e => e.remove())
+  const names = new Set()
+  for (const m of marks) for (const p of piecesIn(m).filter(p => isInProperties(m, p))) {
+    if (p.tag === 'tr') names.add(p.text.split(' | ')[0])
+    else {  // as they are written: the names whose lines differ
+      const linesOf = text => {
+        const all = new Map()
+        let name = ''
+        for (const line of text.split('\n')) { name = line.match(/^([^\s:#-][^:]*):/)?.[1] ?? name; all.set(name, `${all.get(name) ?? ''}${line}\n`) }
+        return all
+      }
+      const was = linesOf(p.was?.text ?? ''), now = linesOf(p.text)
+      for (const name of new Set([...was.keys(), ...now.keys()])) if (name && was.get(name) !== now.get(name)) names.add(name)
+    }
+  }
+  if (names.size) article.querySelector('.props').closest('details').querySelector('summary').append(el('span', { className: 'was which', textContent: ` \u00b7 ${[...names].join(', ')}` }))
 }
 
 const SAYS = { changed: 'Changed', new: 'New', moved: 'Moved here', gone: 'Taken out here' }
@@ -385,7 +414,7 @@ function putMarks() {
   if (editing || !marks.length) return drawNews()
   // Read once, before anything is written, or the browser works the whole page out again for each mark.
   const [x0, y0] = [scrollX, scrollY]
-  const { left: edge, right: end } = article.getBoundingClientRect(), pad = parseFloat(getComputedStyle(article).paddingLeft), left = edge + pad + x0, taken = new Set()
+  const { left: edge, right: end } = article.getBoundingClientRect(), pad = parseFloat(getComputedStyle(article).paddingLeft), left = edge + pad + x0, taken = new Set(), litAt = new Set()
   // A box or a tab that was opened: now what is in it can be seen.
   for (const m of marks) for (const p of piecesIn(m)) if (p.told && !closedAround(p.el ?? (m.before ?? m.after).el)) Object.assign(p, { told: false, looks: [] })
   const spots = marks.map(m => {
@@ -394,14 +423,14 @@ function putMarks() {
       const y = !r ? article.getBoundingClientRect().top + 40 : !m.before ? r.top : next && next.top > r.bottom ? (r.bottom + next.top) / 2 : r.bottom
       return [m, y - 8, 16, []]
     }
-    const inOpen = m.news.filter(p => !closedAround(p.el)), lights = new Map(), spots = m.news.map(p => {
+    const inOpen = m.news.filter(p => !closedAround(p.el)), lights = [], spots = m.news.map(p => {
       const r = boxOf(p), at = `${r.left} ${r.top}`
-      if (!p.seen && !p.told && !lights.has(at)) lights.set(at, [p, r])
+      if (!p.seen && !p.told && !litAt.has(at)) { litAt.add(at); lights.push([p, r]) }  // one light for all in a closed box
       return r
     })
     const all = inOpen.length ? inOpen.map(boxOf) : spots
     const top = Math.min(...all.map(r => r.top)), bottom = Math.max(...all.map(r => r.bottom))
-    return [m, top, Math.max(14, bottom - top), [...lights.values()]]
+    return [m, top, Math.max(14, bottom - top), lights]
   })
   for (const [m, top, height, lights] of spots) {
     // Of several in one closed box, one is enough.
@@ -496,8 +525,8 @@ setInterval(() => {
       const isDone = placesOf(m, p).map((r, i) => (p.looks[i] = (p.looks[i] ?? 0) + (isOn(r) ? TICK : 0)) >= LOOKED_MS).every(Boolean)
       if (!isDone) continue
       isNew = true
-      // Behind a closed box or tab they saw that something changed, not what, so that comes back another time.
-      if (closed) some.forEach(p => { p.told = true; p.looks = [] })
+      // Behind a closed box or tab they saw that something changed, not what, so that comes back another time. The properties say what.
+      if (closed && !isInProperties(m, p)) some.forEach(p => { p.told = true; p.looks = [] })
       else see(some)
     }
   }

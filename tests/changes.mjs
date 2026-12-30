@@ -116,6 +116,14 @@ test('each change on a page is found, and only there', () => {
     assert.ok(compare(piecesOf(parse(html[2 * i])), piecesOf(parse(html[2 * i]))).every(p => p.stays))
   })
 })
+test('what a link leads to may come, move or get another name', () => {
+  // The words of the first two are made by myst.py.
+  const same = [['<p>See <a data-to="fig" data-made="" class="dead">fig</a>.</p>', '<p>See <a data-to="fig" data-made="" class="pg" title="b.md" href="/v/b.md#h-fig">Figure 3</a>.</p>'],
+    ['<p><a data-to="fig" data-made="Fig. %s" href="#h-fig">Fig. 1</a></p>', '<p><a data-to="fig" data-made="Fig. %s" href="#h-fig">Fig. 2</a></p>']]
+  for (const [a, b] of same) assert.ok(compare(piecesOf(parse(a)), piecesOf(parse(b))).every(p => p.stays), b)
+  const [a, b] = [same[1][0], same[1][1].replace('made="Fig.', 'made="Picture')].map(h => piecesOf(parse(h)))
+  assert.equal(compare(a, b).filter(p => !p.stays && !p.isOld).length, 1)
+})
 test('the words that came and went are told apart', () => {
   const [was, now] = drawn(['It will delete **old** ones, [x] too.\n', 'It will **not** delete **older** ones,\n[x] too.\n']).map(h => piecesOf(parse(h))[0])
   const { gone, places } = wordChanges(was, now)

@@ -38,13 +38,13 @@ def table_of(props, find=lambda target: None):
         elif item and rows:
             rows[-1][1].append(item[1])
         elif line.strip():
-            return f'<pre>{html.escape(props)}</pre>'
+            return f'<pre class=props>{html.escape(props)}</pre>'
     def link(m):
         if not m[1]:
             return f'<a href="{m[0]}">{m[0]}</a>'
         to = find(html.unescape(m[1]))
         shown = m[2] or m[1]
-        return f'<a class=pg href="{html.escape(to)}">{shown}</a>' if to else f'<a class=dead title="No page found">{shown}</a>'
+        return f'<a class=pg data-to="{m[1]}" href="{html.escape(to)}">{shown}</a>' if to else f'<a class=dead data-to="{m[1]}" title="No page found">{shown}</a>'
 
     def clean(value):
         value = html.escape(re.sub(r"""^(["'])(.*)\1$""", r'\2', value.strip()))
