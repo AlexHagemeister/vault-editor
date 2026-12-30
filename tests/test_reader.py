@@ -162,6 +162,13 @@ class Pages(unittest.TestCase):
         self.f.scan(0)
         self.assertNotEqual(second, self.f.stamp('host.md'))
 
+    def test_a_null_in_an_address(self):
+        for text in ('[x](a%00.py)', '[x](a%00)', '![x](a%00.png)', '[x](d/a%00.md)', '{sub}`2` [x](a%00.py)'):
+            self.assertIn('class="dead"', self.body(text), text)
+        self.assertIsNone(self.f.at('a\0.md'))
+        for t in ('pa%00.md', 'p/tmp/a%00.md', 'wa%00'):
+            self.assertIsNone(self.f.from_chat(t[1:], t[0] == 'w', ''), t)
+
     def test_links_from_chat(self):
         ask = lambda t, at='': self.f.from_chat(t[1:], t[0] == 'w', at)
         for t, at in (('phome/house.md', ''), ('phouse.md:12', 'home'), ('p../home/house.md', 'papers'), ('phome/house.md', 'papers'),
@@ -256,7 +263,7 @@ class Pages(unittest.TestCase):
             pattern = pattern.replace(r'[\p{L}\p{N}_]', r'\w').replace(r'\p{L}\p{N}_', r'\w').replace(r'\/', '/').replace('[^]', '.')
             return re.sub(r'\\.|\((?:\?P<\w+>|(?!\?))|\)', lambda m: m[0] if m[0][0] == '\\' else '', pattern)
         role = myst.ROLE.replace('(?P=ticks)', r'\2')
-        lines = {name: pattern.replace(r'(?:\n|$)', '$') for name, pattern in (('TARGET', myst.TARGET), ('COMMENT', myst.COMMENT), ('CUT', myst.CUT))}
+        lines = {name: pattern.replace(r'(?:\n|$)', '$') for name, pattern in (('TARGET', myst.TARGET), ('COMMENT', myst.COMMENT), ('CUT', myst.CUT), ('LABELED_FORMULA', myst.LABELED_FORMULA))}
         for name, ours in {**lines, 'ROLE': role, 'DIRECTIVE': myst.DIRECTIVE, 'START': '^' + myst.START, 'ITEM': myst.ITEM, **{name: getattr(myst, name).pattern for name in ('MAYBE', 'IN_LINE', 'CODE_IN_LINE', 'UNREAD')},
                            'WIKI': render.WIKI, 'FORMULA': render.FORMULA, 'NOT_LATEX': f'^(?:{render.NOT_LATEX.pattern})', 'HIDDEN': render.HIDDEN,
                            'NOTE_REF': footnotes.INLINE_FOOTNOTE}.items():
@@ -623,7 +630,7 @@ class LabelsAcrossPages(unittest.TestCase):
         for text, shown in {'[](#one)': at + 'one">Figure 1</a>', '{ref}`fig:two`': at + 'figtwo">Figure 2</a>', '{numref}`Fig. %s <Fig:Two>`': at + 'figtwo">Fig. 2</a>', '{ref}`x` [see {name}](#fig:two)': at + 'figtwo">see The second</a>',
                             '[](#sec)': at + 'sec">A part</a>', '[](#tab)': at + 'tab">Table 1</a>', '[](#many-b)': at + 'many">Figure 3b</a>', '[](#usage)': at + 'usage">Usage</a>', '{button}`Go <#sec>`': at.replace('<a ', '<a data-look="button" ') + 'sec">Go</a>',
                             '{ref}`x` [words](sec)': at + 'sec">words</a>', ':::{figure} #one\nx\n:::': 'Shows ' + at + 'one">Figure 1</a>', '[](#only-a-heading)': 'href="/n/plain.md#h-only-a-heading">Only a heading</a>',
-                            '[](#whole-page)': '<a class="pg" title="far/own.md" href="/n/far/own.md">Whole page</a>', '[](#in-code)': '<a class="dead" title="Nothing in this folder has this label: in-code">in-code</a>'}.items():
+                            '[](#whole-page)': '<a class="pg" title="far/own.md" href="/n/far/own.md">Whole page</a>', '[](#in-code)': '<a class="dead" title="No page here has this label: in-code">in-code</a>'}.items():
             self.assertIn(shown, self.body(text), text)
             part, = self.f.pieces('a.md', {'pieces': [{'text': text, 'before': 0, 'at': 0}], 'links': '', 'notes': [], 'page': text})
             self.assertIn(shown, part, text)
@@ -665,7 +672,7 @@ class LabelsAcrossPages(unittest.TestCase):
         """A page is gone through when a label on it is first asked for, and again only when it changed. Without MyST, none is."""
         real, seen = myst.names_in, []
         self.addCleanup(setattr, myst, 'names_in', real)
-        myst.names_in = lambda low: seen.append(low) or real(low)
+        myst.names_in = lambda low, draw: seen.append(low) or real(low, draw)
         self.body('[words](#one) [[plain]]')
         self.assertEqual(seen, [])
         self.body('[](#one)')
@@ -676,7 +683,7 @@ class LabelsAcrossPages(unittest.TestCase):
 
     def test_a_file_that_is_there_but_not_shown(self):
         write(self.root, {'nb/x.ipynb': '{}', 'nb/v.mp4': '', 'app.py': '', 'myst.yml': '', 'page.html': ''})
-        nb = '<a class="other" title="A notebook, which can\u2019t be opened here: nb/x.ipynb">'
+        nb = '<a class="other file" title="A notebook, which can\u2019t be opened here: nb/x.ipynb">'
         for text, shown in {'{ref}`one` [](nb/x.ipynb)': nb + 'x.ipynb</a>', '{ref}`one` [w](./nb/x.ipynb#c)': nb + 'w</a>', '{download}`w <nb/x.ipynb>`': nb + 'w</a>', '{ref}`one` ![](nb/v.mp4)': 'A video, which can\u2019t be opened here: nb/v.mp4">v.mp4</a>',
                             ':::{figure} nb/v.mp4\nx\n:::': '>v.mp4</a>', '{ref}`one` [](/app.py)': 'title="Code, ', '{ref}`one` [](myst.yml)': 'title="The settings of a MyST project, '}.items():
             self.assertIn(shown, self.body(text), text)
@@ -687,28 +694,99 @@ class LabelsAcrossPages(unittest.TestCase):
 
     def test_a_page_cannot_find_out_what_is_hidden(self):
         """A file a page may not be told of looks just like one that isn't there."""
-        write(self.root, {p: 'x' for p in ('.env', '.git/a.py', '.claude/a.py', '.hid/a.ipynb', 'node_modules/a.js', 'keys.json', 'settings.yml', 'apiKeys.js', 'secrets/a.py', 'secrets/myst.yml', 'conf.py', 'id_rsa', 'k.pem', 'passwords.csv', 'data.json', 'ok.py', 'folder/a.md')})
+        write(self.root, {p: 'x' for p in ('.env', '.git/a.py', '.claude/a.py', '.hid/a.ipynb', 'node_modules/a.js', 'keys.json', 'settings.yml', 'apiKeys.js', 'secrets/a.py', 'secrets/myst.yml', 'conf.py', 'id_rsa', 'k.pem', 'passwords.csv', 'data.json', 'config.py', 'authtoken.txt', 'mykey.txt', 'pwd.txt', 'id_rsa.txt', 'recovery-codes.txt', 'ok.py', 'folder/a.md')})
         write(self.root + '-out', {'a.py': 'x'})
         for name, to in {'out.py': self.root + '-out/a.py', 'env.py': '.env', 'git.py': '.git/a.py', 'to.py': 'keys.json', 'keys.py': 'ok.py', '.hid/in.py': '../ok.py'}.items():
             os.symlink(to, os.path.join(self.root, name))
         os.symlink(self.root + '-out', os.path.join(self.root, 'dir'))
-        self.assertIn('class="other"', self.body('{sub}`2` [](ok.py)'))
+        self.assertIn('class="other file"', self.body('{sub}`2` [](ok.py)'))
         name = os.path.basename(self.root)
         looked, real = [], os.path.realpath
         self.addCleanup(setattr, os.path, 'realpath', real)
-        for to in ('.env', '.git/a.py', '.claude/a.py', '.hid/a.ipynb', '.hid/in.py', 'node_modules/a.js', 'Node_Modules/a.js', 'keys.json', 'settings.yml', 'apiKeys.js', 'secrets/a.py', 'secrets/myst.yml', 'conf.py', 'id_rsa', 'k.pem', 'passwords.csv', 'data.json',
+        for to in ('.env', '.git/a.py', '.claude/a.py', '.hid/a.ipynb', '.hid/in.py', 'node_modules/a.js', 'Node_Modules/a.js', 'keys.json', 'settings.yml', 'apiKeys.js', 'secrets/a.py', 'secrets/myst.yml', 'conf.py', 'id_rsa', 'k.pem', 'passwords.csv', 'data.json', 'authtoken.txt', 'mykey.txt', 'pwd.txt', 'id_rsa.txt', 'recovery-codes.txt',
+                   # Other letters that a disk takes for these.
+                   '\u017fecrets/a.py', 'pa\u00dfwords.csv', 'con\ufb01g.py', 'node_module\u017f/a.js', '%C5%BFecrets/a.py', 'SECRETS/a.py',
                    'out.py', 'env.py', 'git.py', 'to.py', 'keys.py', 'dir/a.py', f'../{name}-out/a.py', f'folder/../../{name}-out/a.py', f'%2e%2e/{name}-out/a.py', self.root + '-out/a.py', '/etc/hosts', '~/a.py', 'folder', 'x' * 300 + '.py'):
             for text in ('{sub}`2` [w](%s)', '{sub}`2` ![w](%s)', '{download}`w <%s>`', ':::{figure} %s\n:alt: w\n:::'):
                 there, no = self.body(text % to), 'zz'.join(re.match('(.*/)?(.*)$', to).groups(''))
-                self.assertNotIn('class="other"', there, text % to)
+                self.assertNotIn('class="other', there, text % to)
                 if not text.startswith(':'):
                     self.assertIn('class="dead"', there, text % to)
                 self.assertEqual(there.replace(to, '').replace(vault.U.unquote(to), ''), self.body(text % no).replace(no, '').replace(vault.U.unquote(no), ''), text % to)
         # Nor is it looked for.
         os.path.realpath = lambda path, **more: looked.append(path) or real(path, **more)
-        for to in ('.git/a.py', 'keys.json', f'../{name}-out/a.py', 'a%00.py'):
+        for to in ('.git/a.py', 'keys.json', '\u017fecrets/a.py', f'../{name}-out/a.py', 'a%00.py'):
             self.assertIsNone(self.f.unshown(to, 'a.md'))
         self.assertEqual(looked, [])
+
+    def test_an_open_page_notices_a_file(self):
+        stamps = []
+        self.body('{sub}`2` [](new.ipynb)')
+        for change in (lambda: None, lambda: write(self.root, {'new.ipynb': ''}), lambda: os.remove(self.root + '/new.ipynb')):
+            change()
+            self.f.scan(0)
+            stamps.append((self.f.stamp('a.md'), 'dead' in self.f.render('a.md')[2]))
+        self.assertEqual([dead for _, dead in stamps], [True, False, True])
+        self.assertEqual(len({stamp for stamp, _ in stamps}), 2)
+
+    def test_labels_that_only_signs_tell_apart(self):
+        figs = self.FIG % ('eq:1.11', 'A') + self.FIG % ('eq:11.1', 'B') + self.FIG % ("eq:'x'", 'C')
+        write(self.root, {'eq.md': figs + '(us.age)=\nx\n\n# Usage'})
+        body = self.body('[](#eq:1.11) [](#eq:11.1) [](#EQ:x) [](#eq:111) [w](eq.md#eq:11.1) [w](eq.md#usage)')
+        ids = re.findall(r'href="/n/eq.md#(h-[^"]*)"', body)
+        self.assertEqual(re.findall(r'Figure \d|dead', body), ['Figure 1', 'Figure 2', 'Figure 3', 'dead'])
+        self.assertEqual((ids[0], ids[1], ids[3]), ('h-eq111', 'h-eq111-2', 'h-eq111-2'))
+        there = self.f.render('eq.md')[2]
+        for id in ids:
+            self.assertEqual(there.count(f' id="{id}"'), 1, id)
+        self.assertIn(f'<h1 id="{ids[4]}">Usage', there)
+        self.assertRegex(self.body(figs + '[](#eq:11.1)'), '<a href="#h-eq111-2">Figure 2</a>')
+        # One on this page doesn't stand in for another page's.
+        self.assertIn('href="/n/eq.md#h-eq111">', self.body(self.FIG % ('eq111', 'Mine') + '[](#eq:1.11)'))
+
+    def test_labels_on_what_is_shown_as_code(self):
+        write(self.root, {'code.md': '(m)=\nx\n\n```{exercise}\nq\n```\n\n```{exercise} Ex\n:label: exr\nq\n```\n\n:::{exercise}\n:label: exc\nq\n:::\n\n```{solution} exr\n:label: sol\nq\n```\n\n$$\na\n$$ (dol:lar)\n\n$$\n\\label{ltx} a\n$$\n\n'
+                                    '```{code-cell} python\n#| caption: x\n#| label: cell\n1\n```\n\n```{mermaid}\n---\nlabel: mer # why\n---\nq\n```\n\n```{embed} #x\n:label: emb\n```\n', 'lab.md': '---\nlabel: "own"  # why\n---\nq'})
+        there = self.f.render('code.md')[2]
+        for label, says in {'exr': 'Exercise 2', 'exc': 'Exercise 3', 'sol': 'exr', 'dol:lar': 'the formula', 'ltx': 'the formula', 'cell': 'cell', 'mer': 'mer', 'emb': '#x'}.items():
+            to = re.search(r'href="/n/code.md#(h-[^"]*)">([^<]*)</a>', self.body(f'[](#{label})'))
+            self.assertTrue(to, label)
+            self.assertEqual(to[2], says)
+            self.assertIn(f' id="{to[1]}"', there)
+        self.assertIn('href="/n/lab.md">lab</a>', self.body('[](#own)'))
+
+    def test_every_heading_is_found(self):
+        """By the id it has, however it is written, and by the id MyST gives it."""
+        heads = ['Plain words', "What's new?", 'Read/write', 'C++ API: v2.0', '1. Setup', '\u00dcber uns', '`Map<K, V>` and `a_b`', 'A `x<y>` b', 'Foo [link](http://x.y/z)', 'Foo [link][r]', '*It* __is__ _so_ a_b_c', '$x^2$ power', '$\\Delta$',
+                 '[[plain]] and [[plain#x|words]]', 'A & B &amp; C', 'Note[^1]', 'Q ^[aside] ==m== ~~s~~', '{kbd}`Esc` {sub}`2`', '<b>Bold</b> H<sub>2</sub>O', 'https://e.org/x y', 'Usage', 'Usage', 'Closed ##', '\u65e5\u672c', '\U0001f600', '100%', 'a \\* b', '![pic](a.png) x']
+        write(self.root, {'h.md': '\n\n'.join('## ' + h for h in heads) + '\n\nUnder *line*\n---\n\n[r]: http://r.example\n[^1]: n\n'})
+        ids = re.findall(r'<h2 id="h-([^"]*)"', self.f.render('h.md')[2])
+        self.assertEqual(len(ids), len(heads) + 1)
+        for id in ids:
+            self.assertRegex(self.body(f'[](#{id})'), f'href="/n/(h|far/off/b).md#h-{re.escape(id)}"', id)
+        for theirs, ours in {'what-s-new': 'whats-new', 'read-write': 'readwrite', 'c-api-v2-0': 'c-api-v20', 'id-1-setup': '1-setup'}.items():
+            self.assertIn(f'href="/n/h.md#h-{ours}"', self.body(f'[](#{theirs}) '), theirs)
+            self.assertIn(f'href="/n/h.md#h-{ours}"', self.body(f'{{sub}}`2` [w](h.md#{theirs})'), theirs)
+        self.assertIn('href="#h-readwrite">Read/write', self.body('[](#read-write)\n\n# Read/write'))
+
+    def test_a_page_that_could_not_be_read_once(self):
+        real = vault.read
+        self.addCleanup(setattr, vault, 'read', real)
+        self.body('[](#one)')
+        self.f._docs['far/off/b.md'].known = None
+
+        def fails(path):
+            if path.endswith('b.md'):
+                raise OSError('busy')
+            return real(path)
+        vault.read = fails
+        self.assertIn('dead', self.f.render('a.md')[2])
+        vault.read = real
+        self.assertIn('Figure 1', self.f.render('a.md')[2])
+
+    def test_words_that_lead_nowhere_are_red(self):
+        body = self.body('{sub}`2` [words](#nope) [up](#) [b](#^block) [[#^block]] [[#Here|h]]\n\n# Here')
+        self.assertEqual(re.findall('class="dead"[^>]*>(.*?)</a>', body), ['words'])
 
 
 class Commenting(unittest.TestCase):

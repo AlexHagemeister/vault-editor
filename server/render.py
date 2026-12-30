@@ -325,9 +325,9 @@ def excerpt(body, at=''):
     return re.sub(r'(<[a-z][a-z0-9]*\b[^>]*?) id="[^"]*"', r'\1', body)
 
 
-def drawer(find, embed=None, title=None, label=None, unshown=None):
+def drawer(find, embed=None, title=None, label=None, unshown=None, place=None):
     """What turns markdown into HTML: a function of the text, and of the `env` mistune keeps notes and named links in.
-    `title` gives the title of the page at a path. `label` and `unshown` are for pages with MyST (Folder.labeled and Folder.unshown)."""
+    `title` gives the title of the page at a path. `label`, `unshown` and `place` are for pages with MyST (Folder.labeled, unshown and place)."""
     import myst  # which is made of the parts above
 
     def reader(page, *more):
@@ -345,7 +345,7 @@ def drawer(find, embed=None, title=None, label=None, unshown=None):
         if is_myst is None:
             is_myst = myst.is_myst(text)
         if is_myst not in readers:
-            readers[is_myst] = reader(myst.MystPage(find, embed, title, label, unshown), {'words': myst.words, 'blocks': myst.blocks}[is_myst]) if is_myst else reader(Page(find, embed))
+            readers[is_myst] = reader(myst.MystPage(find, embed, title, label, unshown, place), {'words': myst.words, 'blocks': myst.blocks}[is_myst]) if is_myst else reader(Page(find, embed))
         md = readers[is_myst]
         state = md.block.state_cls()
         state.env.update(env or {})

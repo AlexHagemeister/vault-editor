@@ -59,7 +59,8 @@ async function showCard(a) {
     if (!note) return
     note.querySelectorAll('.footnote-back').forEach(x => x.remove())
     inside = note.innerHTML
-  } else {
+  } else if (a.matches('.file')) inside = ''
+  else {
     const url = base + '/_peek' + a.pathname.slice(base.length) + (a.hash && '?at=' + a.hash.slice(1))
     if (!(url in seen)) {
       const r = await fetch(url)
@@ -71,6 +72,8 @@ async function showCard(a) {
   if (mine !== turn) return
   card?.remove()
   card = el('div', { id: 'peek', innerHTML: inside })
+  // Why it is dotted or dashed.
+  if (a.matches('.file, .unsure')) card.prepend(el('p', { className: 'path', textContent: a.title }))
   document.body.append(card)
   const r = a.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight
   const above = r.bottom + h + 10 > innerHeight && r.top > h + 10
@@ -80,7 +83,7 @@ async function showCard(a) {
   card.onmouseleave = hideSoon
 }
 document.addEventListener('mouseover', e => {
-  over = e.target.closest('main a.pg, main a.footnote-ref')
+  over = e.target.closest('main a.pg, main a.file, main a.footnote-ref')
   if (!over || (isEdited(over) && !isCmd(e))) return
   clearTimeout(hideTimer)
   clearTimeout(showTimer)
