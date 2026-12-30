@@ -599,6 +599,118 @@ Second.
         self.refused(403, self.f.source, 'papers/lease.md')
 
 
+class LabelsAcrossPages(unittest.TestCase):
+    """On a page with MyST, links to labels on other pages, and to files that are there but aren't shown."""
+    FIG = ':::{figure} x.png\n:label: %s\n%s\n:::\n\n'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name) + '/in'
+        write(self.root, {
+            'far/off/b.md': self.FIG % ('one', 'First') + self.FIG % ('Fig:Two', 'The *second*') + '(sec)=\n## A *part*\n\n## Usage\n\n(up)=\n````{tab-set}\n```{tab-item} A\nx\n```\n````\n'
+                            '```\n(in-code)=\n# In code\n```\n:::{table} T\n:name: tab\n| a |\n|---|\n:::\n\n:::{figure}\n:label: many\n![](a.png)\n![](b.png)\n:::\n',
+            'far/own.md': '---\nlabel: whole-page\ntitle: Whole page\n---\nText\n\n[](#whole-page)', 'plain.md': '# Plain\n\n## Only a `heading`\n\n[](y)'})
+        self.f = vault.Folder('n', self.root)
+
+    def body(self, text, rel='a.md'):
+        write(self.root, {rel: text})
+        self.f.scan(0)
+        return self.f.render(rel)[2]
+
+    def test_a_label_on_another_page(self):
+        at = '<a class="pg" title="far/off/b.md" href="/n/far/off/b.md#h-'
+        for text, shown in {'[](#one)': at + 'one">Figure 1</a>', '{ref}`fig:two`': at + 'figtwo">Figure 2</a>', '{numref}`Fig. %s <Fig:Two>`': at + 'figtwo">Fig. 2</a>', '{ref}`x` [see {name}](#fig:two)': at + 'figtwo">see The second</a>',
+                            '[](#sec)': at + 'sec">A part</a>', '[](#tab)': at + 'tab">Table 1</a>', '[](#many-b)': at + 'many">Figure 3b</a>', '[](#usage)': at + 'usage">Usage</a>', '{button}`Go <#sec>`': at.replace('<a ', '<a data-look="button" ') + 'sec">Go</a>',
+                            '{ref}`x` [words](sec)': at + 'sec">words</a>', ':::{figure} #one\nx\n:::': 'Shows ' + at + 'one">Figure 1</a>', '[](#only-a-heading)': 'href="/n/plain.md#h-only-a-heading">Only a heading</a>',
+                            '[](#whole-page)': '<a class="pg" title="far/own.md" href="/n/far/own.md">Whole page</a>', '[](#in-code)': '<a class="dead" title="Nothing in this folder has this label: in-code">in-code</a>'}.items():
+            self.assertIn(shown, self.body(text), text)
+            part, = self.f.pieces('a.md', {'pieces': [{'text': text, 'before': 0, 'at': 0}], 'links': '', 'notes': [], 'page': text})
+            self.assertIn(shown, part, text)
+        self.assertIn('href="/n/far/own.md">Whole page</a>', self.f.render('far/own.md')[2])
+        self.assertIn('<b>Figure 2</b>', pages.peek(self.f, 'far/off/b.md', 'h-figtwo'))
+        # Each leads to something that is there.
+        ids = self.f.render('far/off/b.md')[2]
+        for id in ('one', 'figtwo', 'sec', 'usage', 'tab', 'up'):
+            self.assertIn(f' id="h-{id}"', ids)
+        # A label on this page wins, wherever it is, and also the second heading of a name.
+        self.assertIn('<a href="#h-one">Mine</a>', self.body('[](#one)\n\n(one)=\n# Mine'))
+        self.assertIn('<a href="#h-usage-1">Usage</a>', self.body('[](#usage-1)\n\n# Usage\n\n# Usage'))
+        self.assertNotIn('class="pg"', self.body('# See {ref}`one`\n\n[](#see-one)\n\n(one)=\nx'))
+
+    def test_a_label_on_several_pages(self):
+        write(self.root, {'far/off/c.md': '(sec)=\nx', 'far/z.md': '(sec)=\n# Z', 'other/usage.md': '# Usage', 'far/a/deep.md': '```\n(one)=\n```'})
+        for rel, first, also in (('far/a.md', 'far/z.md', 'far/off/b.md'), ('far/off/a.md', 'far/off/b.md', 'far/off/c.md'), ('other/a.md', 'far/z.md', 'far/off/b.md')):
+            self.assertIn(f'<a class="pg unsure" title="{first}. {also} has this label too, so it may not be the one that is meant." href="/n/{first}#h-sec">', self.body('[](#sec)', rel))
+        # Only in code isn't having it.
+        self.assertIn('<a class="pg" title="far/off/b.md"', self.body('[](#one)', 'far/a/x.md'))
+
+    def test_pages_that_name_each_other(self):
+        write(self.root, {'x.md': '(x)=\n# X {ref}`y`\n\n[](#y)', 'y.md': '(y)=\n# Y {ref}`x`\n\n[](#x)'})
+        self.assertIn('>Y x</a></p>', self.body('[](#y)'))
+        self.assertIn('href="/n/y.md#h-y">Y x</a>', self.f.render('x.md')[2])
+
+    def test_the_page_changes_with_the_label(self):
+        self.body('[](#one) [](#later)')
+        stamps = [self.f.stamp('a.md')]
+        for n, (rel, text) in enumerate((('far/off/b.md', self.FIG % ('zero', 'New') + self.FIG % ('one', 'First')), ('plain.md', '(later)=\n# Later'))):
+            write(self.root, {rel: text})
+            os.utime(os.path.join(self.root, rel), (n + 1, n + 1))
+            self.f.scan(0)
+            stamps.append(self.f.stamp('a.md'))
+        self.assertEqual(len(set(stamps)), 3)
+        self.assertRegex(self.f.render('a.md')[2], 'Figure 2</a>.*>Later</a>')
+
+    def test_pages_are_read_once(self):
+        """A page is gone through when a label on it is first asked for, and again only when it changed. Without MyST, none is."""
+        real, seen = myst.names_in, []
+        self.addCleanup(setattr, myst, 'names_in', real)
+        myst.names_in = lambda low: seen.append(low) or real(low)
+        self.body('[words](#one) [[plain]]')
+        self.assertEqual(seen, [])
+        self.body('[](#one)')
+        self.assertEqual(len(seen), 4)
+        self.f.render('a.md')
+        self.body('[](#one) again')
+        self.assertEqual(len(seen), 5)
+
+    def test_a_file_that_is_there_but_not_shown(self):
+        write(self.root, {'nb/x.ipynb': '{}', 'nb/v.mp4': '', 'app.py': '', 'myst.yml': '', 'page.html': ''})
+        nb = '<a class="other" title="A notebook, which can\u2019t be opened here: nb/x.ipynb">'
+        for text, shown in {'{ref}`one` [](nb/x.ipynb)': nb + 'x.ipynb</a>', '{ref}`one` [w](./nb/x.ipynb#c)': nb + 'w</a>', '{download}`w <nb/x.ipynb>`': nb + 'w</a>', '{ref}`one` ![](nb/v.mp4)': 'A video, which can\u2019t be opened here: nb/v.mp4">v.mp4</a>',
+                            ':::{figure} nb/v.mp4\nx\n:::': '>v.mp4</a>', '{ref}`one` [](/app.py)': 'title="Code, ', '{ref}`one` [](myst.yml)': 'title="The settings of a MyST project, '}.items():
+            self.assertIn(shown, self.body(text), text)
+            self.assertNotIn('dead', self.body(text), text)
+        self.assertIn('title="Code, which can\u2019t be opened here: app.py"', self.body('{ref}`one` [](../app.py)', 'far/a.md'))
+        # Elsewhere it is as it was.
+        self.assertIn('class="dead"', self.body('[w](nb/x.ipynb)'))
+
+    def test_a_page_cannot_find_out_what_is_hidden(self):
+        """A file a page may not be told of looks just like one that isn't there."""
+        write(self.root, {p: 'x' for p in ('.env', '.git/a.py', '.claude/a.py', '.hid/a.ipynb', 'node_modules/a.js', 'keys.json', 'settings.yml', 'apiKeys.js', 'secrets/a.py', 'secrets/myst.yml', 'conf.py', 'id_rsa', 'k.pem', 'passwords.csv', 'data.json', 'ok.py', 'folder/a.md')})
+        write(self.root + '-out', {'a.py': 'x'})
+        for name, to in {'out.py': self.root + '-out/a.py', 'env.py': '.env', 'git.py': '.git/a.py', 'to.py': 'keys.json', 'keys.py': 'ok.py', '.hid/in.py': '../ok.py'}.items():
+            os.symlink(to, os.path.join(self.root, name))
+        os.symlink(self.root + '-out', os.path.join(self.root, 'dir'))
+        self.assertIn('class="other"', self.body('{sub}`2` [](ok.py)'))
+        name = os.path.basename(self.root)
+        looked, real = [], os.path.realpath
+        self.addCleanup(setattr, os.path, 'realpath', real)
+        for to in ('.env', '.git/a.py', '.claude/a.py', '.hid/a.ipynb', '.hid/in.py', 'node_modules/a.js', 'Node_Modules/a.js', 'keys.json', 'settings.yml', 'apiKeys.js', 'secrets/a.py', 'secrets/myst.yml', 'conf.py', 'id_rsa', 'k.pem', 'passwords.csv', 'data.json',
+                   'out.py', 'env.py', 'git.py', 'to.py', 'keys.py', 'dir/a.py', f'../{name}-out/a.py', f'folder/../../{name}-out/a.py', f'%2e%2e/{name}-out/a.py', self.root + '-out/a.py', '/etc/hosts', '~/a.py', 'folder', 'x' * 300 + '.py'):
+            for text in ('{sub}`2` [w](%s)', '{sub}`2` ![w](%s)', '{download}`w <%s>`', ':::{figure} %s\n:alt: w\n:::'):
+                there, no = self.body(text % to), 'zz'.join(re.match('(.*/)?(.*)$', to).groups(''))
+                self.assertNotIn('class="other"', there, text % to)
+                if not text.startswith(':'):
+                    self.assertIn('class="dead"', there, text % to)
+                self.assertEqual(there.replace(to, '').replace(vault.U.unquote(to), ''), self.body(text % no).replace(no, '').replace(vault.U.unquote(no), ''), text % to)
+        # Nor is it looked for.
+        os.path.realpath = lambda path, **more: looked.append(path) or real(path, **more)
+        for to in ('.git/a.py', 'keys.json', f'../{name}-out/a.py', 'a%00.py'):
+            self.assertIsNone(self.f.unshown(to, 'a.md'))
+        self.assertEqual(looked, [])
+
+
 class Commenting(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
