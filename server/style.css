@@ -167,13 +167,12 @@ figcaption > p:last-child { margin-bottom: 0; }
 #marks > button.gone.lit { background: color-mix(in srgb, var(--link) 30%, transparent); }
 /* the old words, in place */
 div.was, .was > td > div { margin: .5em 0; padding: .4rem .8rem; border: 1px dashed var(--faint); border-radius: 6px; background: var(--side); color: var(--soft); font-size: 15px; font-weight: normal; line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
-div.was:not(.whole), .was > td > div { max-height: 60vh; overflow: auto; }
+div.was, .was > td > div { max-height: 60vh; overflow: auto; }
 .was .path { display: block; }
 .was div + div { margin-top: .35em; }
 .was .code { font: .86em/1.5 var(--mono); }
-div.was.whole { padding-block: .6rem; }
+::highlight(added) { background: color-mix(in srgb, var(--link) 25%, transparent); }
 .was mark { background: color-mix(in srgb, var(--link) 25%, transparent); color: var(--text); }
-.was.whole > div { border: 0; background: var(--bg); }
 @media (prefers-reduced-motion: reduce) { .light, #marks > button::before { transition: none; } .light.seen { display: none; } }
 @media print { #marks { display: none; } }
 #news { position: fixed; z-index: 7; top: 3.2rem; left: 50%; transform: translateX(-50%); max-width: 90vw; background: var(--link); color: var(--bg); border-color: transparent; border-radius: 99px; box-shadow: var(--shadow); }

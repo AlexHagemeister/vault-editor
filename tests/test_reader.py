@@ -311,7 +311,7 @@ Second.
 """)
         self.assertIn('<a href="#h-b">Figure 2</a>, <a href="#h-a">Figure 1</a>, <a href="#h-b">Fig. 2</a>, <a href="#h-t">Table 1</a>, '
                       '<a href="#h-h">words</a>, <a href="#h-h">A heading</a>, <a href="#h-next-one">Next one</a>, '
-                      '<a class="pg" title="home/house.md" href="/n/home/house.md">My house</a> and <a class="dead"', body)
+                      '<a class="pg" data-to="home/house.md" title="home/house.md" href="/n/home/house.md">My house</a> and <a class="dead"', body)
         self.assertRegex(body, r'<figure id="h-a" class="fig">\n<p><img src="/n/img/pic.png" alt="[^"]*" width=50%></p>\n<figcaption><p><b>Figure 1</b> The <strong>first</strong>.</p>')
         self.assertIn('width=300', body)
         self.assertIn('<figcaption><p><b>Table 1</b> A table</p>\n</figcaption>\n<table>', body)
@@ -675,7 +675,7 @@ class Seeing(unittest.TestCase):
 
     def test_what_was_seen_comes_back(self):
         self.save('# A\n\nTwo.\n')  # of a page nobody looked at, there is nothing to note
-        self.assertEqual(self.get(), {'units': None, 'saves': [], 'saved': ''})
+        self.assertEqual(self.get(), {'units': None, 'saves': [], 'saved': '', 'isBroken': False})
         self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
         self.assertEqual((self.get()['units'], self.get()['saves']), (self.UNITS, []))
         self.assertEqual(self.get('b.md')['units'], None)
@@ -711,7 +711,7 @@ class Seeing(unittest.TestCase):
         self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
         for bad in ('', '{', '[]', '{"units": 1, "saves": []}', '{"units": []}'):
             pathlib.Path(self.f.seen.file('a.md')).write_text(bad)
-            self.assertEqual(self.get()['units'], None, bad)
+            self.assertEqual((self.get()['units'], self.get()['isBroken']), (None, True), bad)
             self.save(f'text {bad}')
         for bad in (None, [], {}, {'units': [], 'saved': 1}, {'units': [['a']], 'saved': ''}, {'units': [['a', 'b', 'c', 1]], 'saved': ''}, {'units': 'x', 'saved': ''}):
             with self.assertRaises(vault.Refused):

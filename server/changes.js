@@ -2,7 +2,7 @@
 // they have really looked at it, then a quiet bar stays beside it until they leave. Pressing the bar shows the old words.
 // The reader keeps what was seen (seen.py). live.js calls `mark` when it has drawn the page's new text.
 // The lights and bars lie over the page, in a layer of their own, so nothing in the page's text is different for them.
-// Uses here, base, pathUrl, el, finder, hiddenBy, buttonOf and reveal from reader.js, article from comments.js, and ask, editing and TOP from editor.js.
+// Uses here, base, pathUrl, el, remark, finder, hiddenBy, buttonOf and reveal from reader.js, article from comments.js, and ask, editing and TOP from editor.js.
 
 // ---- A page as a row of pieces: each paragraph, item, row of a table and so on, with only the words that are its own ----
 const PIECE = 'p, h1, h2, h3, h4, h5, h6, li, tr, pre, dt, dd, summary, caption, figcaption, hr, div.formula, .names, .head, .foot'
@@ -29,49 +29,48 @@ function nameOf(s) {
   return (b >>> 0).toString(36) + (a >>> 0).toString(36)
 }
 const SHOWS = ['align', 'colspan', 'rowspan', 'start', 'value', 'type', 'width', 'height', 'color', 'dir', 'data-kind', 'data-align', 'data-columns']
-const tagOf = e => e.localName + SHOWS.map(a => (e.hasAttribute(a) ? ` ${a}=${e.getAttribute(a)}` : '')).join('')
-/** The pieces of a page: { el, look, text, tag, links }. `look` stands for how it is drawn, `links` has the addresses in it. */
+// A link's title is made by the reader. A column's place is said once, by its heading.
+const ALSO = { a: [], th: ['title', 'style'], code: ['title', 'class'] }
+const tagOf = e => e.localName + [...SHOWS, ...(ALSO[e.localName] ?? ['title'])].map(a => (e.hasAttribute(a) ? ` ${a}=${e.getAttribute(a)}` : '')).join('')
+/** The pieces of a page: { el, look, text, tag, links }. `look` stands for how it is drawn, `links` has what its links and pictures lead to.
+ * `raw` is the text before its white space is made plain, and `parts` has the text nodes it is from. */
 function piecesOf(root) {
   wrapLoose(root)
   const all = []
   const visit = (node, piece, path, isWhole) => {
     if (node.nodeType === 3) {
-      if (!piece.isCode && /^\s*\n\s*$/.test(node.data)) return  // only how the HTML is laid out
-      piece.look.push(node.data)
-      piece.text.push(piece.isCode ? node.data : node.data.replace(/\s+/g, ' '))
-      return
+      const shown = piece.isCode ? node.data : node.data.replace(/\s+/g, ' ').trim()
+      if (shown) piece.look.push(shown)
+      return void piece.parts.push([piece.isCode ? node.data : node.data.replace(/\s/g, ' '), node])
     }
     if (node.nodeType !== 1 || node.matches('.was, .footnote-back')) return
-    if (node.matches('.footnote-ref')) return void piece.look.push('<^>')  // its number depends on the ones before it
-    const tag = tagOf(node)
+    if (node.matches('.footnote-ref')) return void piece.look.push(`<^${node.getAttribute('data-to')}>`)  // its number depends on the ones before it
+    const tag = tagOf(node), name = node.localName, say = text => piece.parts.push([text])
     // An item is the same with an empty line around it.
-    const isItem = node.localName === 'p' && node.parentElement.localName === 'li' && !node.previousElementSibling
+    const isItem = name === 'p' && node.parentElement.localName === 'li' && !node.previousElementSibling
     if (!piece || (!isWhole && !isItem && node.matches(PIECE))) {
-      piece = { el: node, look: [path + tag], text: [], links: [], tag: node.localName, isCode: node.localName === 'pre' }
+      piece = { el: node, look: [path + tag], parts: [], links: [], tag: name, isCode: name === 'pre' }
       all.push(piece)
       isWhole = node.matches('tr, pre')
     } else if (!isItem) piece.look.push(`<${tag}>`)
-    if (node.matches('td, th') && node.previousElementSibling) piece.text.push(' | ')
-    if (node.localName === 'br') piece.text.push('\n')
-    if (node.localName === 'input') {
-      const isTicked = node.hasAttribute('checked')
-      piece.look.push(isTicked)
-      piece.text.push(isTicked ? '[x] ' : '[ ] ')
-    }
-    if (node.localName === 'a') piece.links.push((node.getAttribute('href') ?? '').replace(base + '/', ''))
-    if (node.localName === 'img') {
-      const src = node.getAttribute('src') ?? ''
-      piece.links.push(src.replace(base + '/', ''))
-      piece.text.push(`[picture${node.alt && ': ' + node.alt}]`)
+    if (node.matches('td, th') && node.previousElementSibling) say(' | ')
+    if (name === 'br') say('\n')
+    if (name === 'input') say(node.hasAttribute('checked') ? '[x] ' : '[ ] ')
+    // As it is written, so that a page that comes, goes or moves is no change to the ones that link to it.
+    if (name === 'a') piece.links.push(node.getAttribute('data-to') ?? node.getAttribute('href') ?? node.title)
+    if (name === 'img') {
+      piece.links.push((node.getAttribute('src') ?? '').replace(base + '/', ''))
+      say(`[picture${node.alt && ': ' + node.alt}]`)
     }
     for (const x of node.childNodes) visit(x, piece, path + tag + '>', isWhole)
     if (node !== piece.el && !isItem) piece.look.push('</>')
   }
   for (const e of root.children) if (!isKept(e)) visit(e, null, '', false)
   // One with nothing of its own is only around others.
-  const textOf = p => (p.isCode ? p.text.join('') : p.text.join('').replace(/ {2,}/g, ' ')).trim()
-  return all.map(p => ({ el: p.el, look: nameOf(p.look.join('\0')), text: textOf(p), tag: p.tag, links: p.links.join('\n') }))
-    .filter(p => p.text || p.links || p.tag === 'hr')
+  return all.map(({ el, look, parts, links, tag, isCode }) => {
+    const raw = parts.map(([s]) => s).join('').trimEnd(), text = isCode ? raw : raw.replace(/ +/g, ' ').replace(/ ?\n ?/g, '\n').trim()
+    return { el, look: nameOf([...look, text].join('\0')), text, tag, links: links.join('\n'), raw, parts }
+  }).filter(p => p.text || p.links || p.tag === 'hr')
 }
 const keyOfPiece = p => p.look + '\n' + p.links
 const add = (lists, key, x) => (lists.has(key) ? lists.get(key).push(x) : lists.set(key, [x]))
@@ -146,11 +145,6 @@ function pairUp(old, fresh) {
     else y++
   }
 }
-/** A link that led nowhere may lead somewhere now, or the other way around, without a change to this page. */
-const isOnlyFound = (o, f) => {
-  const a = o.links.split('\n'), b = f.links.split('\n')
-  return o.look === f.look && a.length === b.length && a.every((x, i) => x === b[i] || !x || !b[i])
-}
 /** Two versions of a page as one row: the pieces of the new one, and among them the old ones (`isOld`) that aren't in it. A piece that
  * `stays` is in both. Others have the piece they `was`, or `from` when it only moved, and an old one has the piece it went `to`. */
 function compare(old, fresh) {
@@ -168,7 +162,6 @@ function compare(old, fresh) {
     stay(j)
     const was = a.slice(i, i2), now = fresh.slice(j, j2)
     pairUp(was.filter(o => !o.to), now.filter(f => !f.from))
-    for (const f of now) if (f.was && isOnlyFound(f.was, f)) f.stays = true
     // An old piece stands before the one it became, or where it was.
     let k = 0
     for (const f of now) {
@@ -200,9 +193,22 @@ function withSave(old, before, after) {
   return asSeen(row)
 }
 
+/** What is different between the words of a piece and of the one it was: where the words that are `gone` are in the old text, and where
+ * the changes are in the new one's `raw`, each as { from, to, isNew }. Where words are only gone, that is the word after them. */
+function wordChanges(o, f) {
+  const wordsOf = s => [...s.matchAll(f.tag === 'pre' ? /\n|[^\S\n]+|\S+/g : /\S+/g)], a = wordsOf(o.text), b = wordsOf(f.raw), end = m => m.index + m[0].length
+  const gone = [], places = []
+  for (const [i, i2, j, j2] of differences(a.map(String), b.map(String))) {
+    if (i2 > i) gone.push([a[i].index, end(a[i2 - 1])])
+    const near = b[Math.min(j, b.length - 1)], last = j2 > j ? b[j2 - 1] : near
+    if (near) places.push({ from: near.index, to: end(last), isNew: j2 > j })
+  }
+  return { gone, places }
+}
+
 // ---- The marks: { kind, news, olds, button, open }, with the pieces that are new and the old ones that aren't there now ----
-const MOST_MARKS = 20  // on a page that is more new than old. With more of them there, one line at the top says it.
-let marks = [], row = [], old = null, savedAs = '', isKnown = false
+let marks = [], row = [], savedAs = '', isKnown = false
+let begin = null  // the page as the person knew it when this visit began. What they saw since keeps a bar, with what it said then
 const layer = el('div', { id: 'marks', role: 'region', ariaLabel: 'What changed' })
 const said = el('div', { className: 'said', role: 'status' })
 article.before(layer)
@@ -210,33 +216,43 @@ const piecesIn = m => (m.news.length ? m.news : m.olds)
 const isLit = m => piecesIn(m).some(p => !p.seen)
 const isTold = m => piecesIn(m).every(p => p.seen || p.told)
 
+/** The changes that weren't seen yet, in a row from `compare`, and with them the ones that were since the visit began. */
+function withVisit(row, visit) {
+  const known = new Map(), out = []
+  for (const p of row) if (p.isOld) add(known, keyOfPiece(p), p)
+  let at = 0
+  const upTo = isEnd => {  // the old pieces that stand here
+    for (; at < row.length && row[at].isOld; at++) out.push(row[at])
+    return isEnd || row[at++]
+  }
+  for (const p of visit) {
+    if (p.isOld) { if (!p.to && !known.get(keyOfPiece(p))?.shift()) out.push(Object.assign(p, { seen: true })); continue }
+    const f = upTo()
+    if (f.stays && !p.stays) Object.assign(f, { stays: false, seen: true, was: p.was, from: p.from })
+    out.push(f)
+  }
+  upTo(true)
+  return out
+}
 /** Draws the marks for the page as it is now. `got` is what the reader knows was seen. */
 function mark(got) {
   hereUntil = 0  // what they did before these came up says nothing about whether they saw them
-  const quiet = new Map(), taken = new Map(), told = new Set(), openOnes = new Set()
-  const key = m => piecesIn(m).map(keyOfPiece).join()
-  for (const m of marks) {  // what was seen on this visit keeps its bar
+  const told = new Set(), openOnes = new Set(), key = m => piecesIn(m).map(keyOfPiece).join()
+  for (const m of marks) {
     if (m.open) openOnes.add(key(m))
-    for (const p of piecesIn(m)) {
-      if (p.told) told.add(keyOfPiece(p))
-      if (!p.seen || m.kind === 'whole') continue
-      if (!p.isOld) quiet.set(keyOfPiece(p), p)
-      else add(taken, m.before ? keyOfPiece(m.before) : '', p)
-    }
+    for (const p of piecesIn(m)) if (p.told) told.add(keyOfPiece(p))
   }
   const active = marks.find(m => m.button === document.activeElement), wasOn = active && key(active)
-  const now = piecesOf(article)
-  if (got?.units) old = got.units.map(([look, text, tag, links]) => ({ look, text, tag, links }))
-  else if (row.length) old = asSeen(row)
-  const isFirst = !old
-  old ??= now
-  for (const save of got?.saves ?? []) old = withSave(old, ...save.map(html => piecesOf(new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').querySelector('main'))))
-  row = compare(old, now).flatMap((p, i, all) => {
-    const q = p.stays && quiet.get(keyOfPiece(p))
-    if (q) { p.was ??= q.was; p.from = q.from; p.seen = true; p.stays = false }
-    const first = !i && taken.get('') || []
-    return [...first, p, ...(!p.isOld && taken.get(keyOfPiece(p)) || [])]
-  })
+  const now = piecesOf(article), isFirst = !row.length && !got?.units
+  let old = got?.units?.map(([look, text, tag, links]) => ({ look, text, tag, links })) ?? (isFirst ? now : asSeen(row))
+  if (!begin || !isKnown) begin = old
+  for (const save of got?.saves ?? []) {
+    const [before, after] = save.map(html => piecesOf(new DOMParser().parseFromString(`<main>${html}</main>`, 'text/html').querySelector('main')))
+    old = withSave(old, before, after)
+    begin = withSave(begin, before, after)
+  }
+  const visit = compare(begin, now.map(p => ({ ...p })))  // copies, since `compare` writes on them
+  row = withVisit(compare(old, now), visit)
   if (got) {
     savedAs = got.saved
     isKnown = true
@@ -260,12 +276,9 @@ function mark(got) {
     if (kind !== 'changed' && last?.kind === kind) last.news.push(p)
     else marks.push(last = { kind, news: [p], olds: p.was ? [p.was] : [] })
   }
-  const lit = marks.filter(isLit)
-  if (lit.length > MOST_MARKS && row.filter(p => p.stays).length < now.length / 2) {
-    marks = [{ kind: 'whole', news: row.filter(p => !p.isOld && !p.stays), olds: old }]
-  }
   layer.replaceChildren(said, ...marks.map(draw))
   for (const m of marks) if (openOnes.has(key(m))) toggle(m, false)
+  drawAdded()
   if (active) marks.find(m => key(m) === wasOn)?.button.focus({ preventScroll: true })
   putMarks()
 }
@@ -273,13 +286,7 @@ function mark(got) {
 const SAYS = { changed: 'Changed', new: 'New', moved: 'Moved here', gone: 'Taken out here' }
 const DOES = { changed: 'Show what it said before', new: 'This is new', moved: 'This was somewhere else on the page', gone: 'Show what was taken out' }
 function draw(m) {
-  m.button = el('button', { className: m.kind, ariaExpanded: 'false', onclick: () => { see(piecesIn(m)); toggle(m) } })
-  if (m.kind === 'whole') {
-    m.button.textContent = 'Show what it said before'
-    m.strip = el('div', { className: 'was whole' }, 'Most of this page changed since you last saw it. ', m.button)
-    article.querySelector(':scope > .path').after(m.strip)
-    return ''
-  }
+  m.button = el('button', { className: m.kind, ariaExpanded: 'false', onclick: () => toggle(m) })
   const words = piecesIn(m)[0].text
   m.button.title = DOES[m.kind]
   m.button.ariaLabel = `${SAYS[m.kind]}: \u201c${words.length > 60 ? words.slice(0, 60) + '\u2026' : words}\u201d. ${DOES[m.kind]}`
@@ -290,17 +297,36 @@ function oldWords(m) {
   if (m.kind === 'new') return ['This is new.']
   if (m.kind === 'moved') return ['This was somewhere else on the page.']
   if (m.kind !== 'changed') return m.olds.map(o => el('div', { className: o.tag === 'pre' ? 'code' : '', textContent: o.text || (o.tag === 'hr' ? 'A line across the page' : '') }))
-  const [o] = m.olds, [f] = m.news, links = o.links.split('\n').filter(x => x && !f.links.split('\n').includes(x)).map(x => { try { return decodeURIComponent(x) } catch { return x } })
+  const [o] = m.olds, [f] = m.news, links = o.links.split('\n').filter(x => x && !f.links.split('\n').includes(x))
   const lost = links.length ? [el('div', { className: 'path', textContent: `It led to or showed: ${links.join(', ')}` })] : []
   if (o.text === f.text) return ['The words are the same. ', links.length ? 'A link or a picture changed.' : 'How they look changed.', ...lost]
-  // The words that are gone stand out.
-  const a = o.text.split(/(?<=\s)|(?=\s)/), b = f.text.split(/(?<=\s)|(?=\s)/), out = []
+  // The words that are gone stand out here, and the ones that came, in the page.
+  const out = []
   let at = 0
-  for (const [i, i2] of differences(a, b)) {
-    out.push(a.slice(at, i).join(''), ...(i2 > i ? [el('mark', { textContent: a.slice(i, i2).join('') })] : []))
-    at = i2
+  for (const [from, to] of changesIn(f).gone) {
+    out.push(o.text.slice(at, from), el('mark', { textContent: o.text.slice(from, to) }))
+    at = to
   }
-  return [el('div', { className: o.tag === 'pre' ? 'code' : '' }, ...out, a.slice(at).join('')), ...lost]
+  return [el('div', { className: o.tag === 'pre' ? 'code' : '' }, ...out, o.text.slice(at)), ...lost]
+}
+const changesIn = f => (f.changes ??= wordChanges(f.was, f))
+/** Where a part of a piece's `raw` is on the page, or null. */
+function rangeOfPart(p, from, to) {
+  let at = 0, range = null
+  for (const [s, node] of p.parts) {
+    const a = Math.max(from - at, 0), b = Math.min(to - at, s.length)
+    if (node && a < b) {
+      if (!range) { range = new Range(); range.setStart(node, a) }
+      range.setEnd(node, b)
+    }
+    at += s.length
+  }
+  return range
+}
+const rangesOf = f => (f.ranges ??= changesIn(f).places.map(({ from, to, isNew }) => ({ isNew, range: rangeOfPart(f, from, to) })).filter(x => x.range))
+function drawAdded() {
+  const some = marks.filter(m => m.open && m.kind === 'changed').flatMap(m => rangesOf(m.news[0])).filter(x => x.isNew)
+  CSS.highlights?.set('added', new Highlight(...some.map(x => x.range)))
 }
 /** Shows a mark's old words in place, or hides them. */
 function toggle(m, isAsked = true) {
@@ -313,8 +339,7 @@ function toggle(m, isAsked = true) {
     if (isAsked && e && closedAround(e)) reveal(e)
     const box = el('div', { className: 'was', tabIndex: -1 }, el('span', { className: 'path', textContent: m.kind === 'gone' ? 'Taken out' : m.olds.length ? 'Before' : 'What changed' }), ...oldWords(m))
     m.open = box
-    if (m.kind === 'whole') m.strip.append(box)
-    else if (!e) article.append(box)
+    if (!e) article.append(box)
     else {
       // What was taken out goes next to its own kind: a row beside a row, not after the table.
       const isBefore = m.kind === 'gone' && (!m.before || (m.after && m.before.tag !== m.olds[0].tag && m.after.tag === m.olds[0].tag))
@@ -332,10 +357,11 @@ function toggle(m, isAsked = true) {
       } else if (isBefore || e.localName === 'details' || (inside && e.localName !== 'tr')) e.before(m.open)
       else e.after(m.open)
     }
-    if (isAsked) said.textContent = [...box.childNodes].map(n => n.textContent).join(' ')
+    const added = isAsked && m.kind === 'changed' ? changesIn(p).places.filter(x => x.isNew).map(x => p.raw.slice(x.from, x.to)) : []
+    if (isAsked) said.textContent = [...[...box.childNodes].map(n => n.textContent), ...(added.length ? ['Now there:', ...added] : [])].join(' ')
   }
   m.button.ariaExpanded = String(!!m.open)
-  if (m.kind === 'whole') m.button.textContent = m.open ? 'Hide what it said before' : 'Show what it said before'
+  drawAdded()
   putMarks()
 }
 
@@ -361,8 +387,8 @@ function putMarks() {
   const [x0, y0] = [scrollX, scrollY]
   const { left: edge, right: end } = article.getBoundingClientRect(), pad = parseFloat(getComputedStyle(article).paddingLeft), left = edge + pad + x0, taken = new Set()
   // A box or a tab that was opened: now what is in it can be seen.
-  for (const m of marks) for (const p of piecesIn(m)) if (p.told && !closedAround(p.el ?? (m.before ?? m.after).el)) p.told = false
-  const spots = marks.filter(m => m.kind !== 'whole').map(m => {
+  for (const m of marks) for (const p of piecesIn(m)) if (p.told && !closedAround(p.el ?? (m.before ?? m.after).el)) Object.assign(p, { told: false, looks: [] })
+  const spots = marks.map(m => {
     if (m.kind === 'gone') {
       const e = m.before ?? m.after, r = e && boxOf(e), next = m.before && m.after && boxOf(m.after)
       const y = !r ? article.getBoundingClientRect().top + 40 : !m.before ? r.top : next && next.top > r.bottom ? (r.bottom + next.top) / 2 : r.bottom
@@ -382,6 +408,7 @@ function putMarks() {
     const at = `${m.kind === 'gone'} ${Math.round(top)}`
     m.button.hidden = taken.has(at)
     taken.add(at)
+    Object.assign(m, { top: top + y0, bottom: top + y0 + height })
     m.button.style.cssText = `left:${left - 20}px;top:${top + y0}px;height:${height}px`
     m.button.classList.toggle('lit', isLit(m) && !isTold(m))
     const isOn = new Set(lights.map(([p]) => p))
@@ -409,7 +436,9 @@ function putMarksSoon() {
 new ResizeObserver(putMarksSoon).observe(article)
 addEventListener('resize', putMarksSoon)
 document.addEventListener('toggle', putMarksSoon, true)
-for (const what of ['click', 'keydown']) document.addEventListener(what, putMarksSoon)  // which may move the page aside, or open a tab
+// These may move the page aside, or open a tab.
+document.addEventListener('click', putMarksSoon)
+document.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.target.closest?.('.names')) putMarksSoon() })
 document.addEventListener('scroll', e => { if (e.target !== document) putMarksSoon() }, true)  // a wide table
 
 // ---- Whether the person has seen them ----
@@ -429,6 +458,21 @@ document.addEventListener('keydown', e => { if (!/^(Meta|Control|Alt|Shift)$/.te
 document.documentElement.addEventListener('mouseleave', () => { hereUntil = 0; mouse = '' })
 addEventListener('blur', () => { hereUntil = 0 })
 
+const isOn = r => Math.min(r.bottom, innerHeight) - Math.max(r.top, TOP) >= (r.bottom - r.top) / 2
+/** What has to have been on screen for a piece to count as seen: the lines with the changed words in them, or else all of it. Of
+ * something long, that is where it begins and where it ends. */
+function placesOf(m, p) {
+  if (m.kind === 'gone') return [m.button.getBoundingClientRect()]
+  const words = p.was && !closedAround(p.el) ? rangesOf(p).map(x => x.range.getBoundingClientRect()).filter(r => r.height) : []
+  return (words.length ? words : [boxOf(p)]).flatMap(({ top, bottom }) => (bottom - top < 60 ? [{ top, bottom }] : [{ top, bottom: top + 25 }, { top: bottom - 25, bottom }]))
+}
+/** Where to go for what wasn't seen yet of a mark. From far away the mark itself says well enough on which side it is. */
+function nextOf(m, isExact) {
+  const far = { top: m.top - scrollY, bottom: m.bottom - scrollY }
+  if (!isExact && (far.top >= innerHeight || far.bottom <= TOP)) return far
+  const p = piecesIn(m).find(p => !p.seen && !p.told), left = placesOf(m, p).filter((r, i) => !(p.looks?.[i] >= LOOKED_MS))
+  return left.find(isOn) ?? left[0] ?? far
+}
 function see(pieces) {
   for (const p of pieces) p.seen = true
   keepSoon()
@@ -436,27 +480,24 @@ function see(pieces) {
 setInterval(() => {
   if (document.hidden || editing || finder || Date.now() > hereUntil) {
     // Several short looks don't add up to one.
-    if (wasHere) for (const m of marks) for (const p of piecesIn(m)) p.looked = 0
+    if (wasHere) for (const m of marks) for (const p of piecesIn(m)) p.looks = p.looks?.map(ms => (ms < LOOKED_MS ? 0 : ms))
     wasHere = false
     return
   }
   wasHere = true
   let isNew = false
   for (const m of marks) {
-    if (!isLit(m)) continue
-    const isOne = m.kind === 'gone' || m.kind === 'whole', at = (m.before ?? m.after)?.el
-    for (const some of isOne ? [piecesIn(m)] : m.news.map(p => [p])) {
-      const p = some[0], closed = m.kind === 'whole' ? null : isOne ? at && closedAround(at) : closedAround(p.el)
+    if (!isLit(m) || m.top - scrollY >= innerHeight || m.bottom - scrollY <= TOP) continue
+    const at = (m.before ?? m.after)?.el
+    for (const some of m.kind === 'gone' ? [m.olds] : m.news.map(p => [p])) {
+      const p = some[0], e = p.el ?? at, closed = e && closedAround(e)
       if (some.every(p => p.seen) || (closed && p.told)) continue
-      const r = isOne ? (m.strip ?? m.button).getBoundingClientRect() : boxOf(p)
-      const shown = Math.min(r.bottom, innerHeight) - Math.max(r.top, TOP)
-      if (shown <= 0 || shown < Math.min(r.bottom - r.top, innerHeight / 2) / 2) continue
-      p.looked = (p.looked ?? 0) + TICK
-      if (p.looked < LOOKED_MS) continue
+      p.looks ??= []
+      const isDone = placesOf(m, p).map((r, i) => (p.looks[i] = (p.looks[i] ?? 0) + (isOn(r) ? TICK : 0)) >= LOOKED_MS).every(Boolean)
+      if (!isDone) continue
       isNew = true
       // Behind a closed box or tab they saw that something changed, not what, so that comes back another time.
-      // Only with the properties, which change all the time, it is enough.
-      if (closed && !p.el?.closest('.props')) { some.forEach(p => { p.told = true }); p.looked = 0 }
+      if (closed) some.forEach(p => { p.told = true; p.looks = [] })
       else see(some)
     }
   }
@@ -466,6 +507,13 @@ setInterval(() => {
 // ---- Telling the reader ----
 let keepTimer, keeping = Promise.resolve()
 const keepSoon = () => { clearTimeout(keepTimer); keepTimer = setTimeout(keep, 500) }
+let admitted = ''
+/** Says, or no longer says, why the marks may not be all there is. */
+function admit(text) {
+  const note = document.querySelector('#actions .note')
+  if (text ? note?.textContent !== text : note?.textContent === admitted) remark(text)
+  admitted = text
+}
 /** Has the reader keep what was seen. What it can't keep is marked again another time. */
 function keep() {
   if (!keepTimer) return keeping
@@ -473,8 +521,19 @@ function keep() {
   keepTimer = 0
   if (!isKnown) return keeping
   const units = asSeen(row).map(p => [p.look, p.text, p.tag, p.links]), body = JSON.stringify({ units, saved: savedAs })
-  return (keeping = keeping.then(() => ask('/_seen' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 20_000 })).catch(() => {}))
+  return (keeping = keeping.then(() => ask('/_seen' + pathUrl(here), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 20_000 })).then(() => {
+    if (admitted === NOT_KEPT) admit('')
+  }, err => {
+    admit(NOT_KEPT)
+    if (!err.status || err.status >= 500) keepTimer ||= setTimeout(keep, 5000)
+  }))
 }
+const NOT_KEPT = 'What you saw here can\u2019t be kept, so these changes will be marked again.'
 document.addEventListener('visibilitychange', () => { if (document.hidden) keep() })
 addEventListener('pagehide', keep)
-const seenBefore = () => keep().then(() => ask('/_seen' + pathUrl(here))).catch(() => null)
+/** What the reader knows was seen, or null when it doesn't answer. */
+const seenBefore = () => keep().then(() => ask('/_seen' + pathUrl(here))).then(got => {
+  if (got.isBroken) admit('The record of what you last saw here can\u2019t be read. Changes from before now aren\u2019t marked.')
+  else if (admitted !== NOT_KEPT) admit('')
+  return got
+}, () => { admit('Can\u2019t tell what changed here since you last looked. Trying again.'); return null })

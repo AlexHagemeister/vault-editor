@@ -20,12 +20,16 @@ class Seen:
         return os.path.join(HOME, 'seen', hashlib.sha256(os.path.join(self.root, rel).encode('utf8', 'replace')).hexdigest()[:32] + '.json')
 
     def _read(self, rel):
-        """What is kept of a page, or None. When it can't be read, nothing is marked until the page is seen again."""
+        """What is kept of a page, or None. When that can't be read, its units are None, and what is seen next takes its place."""
         try:
             kept = json.loads(open_bytes(self.file(rel)))
-            return kept if isinstance(kept['units'], list) and isinstance(kept['saves'], list) else None
-        except (OSError, ValueError, KeyError, TypeError):
+            if isinstance(kept['units'], list) and isinstance(kept['saves'], list):
+                return kept
+        except FileNotFoundError:
             return None
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return {'units': None, 'saves': []}
 
     def _write(self, rel, kept):
         file = self.file(rel)
@@ -35,18 +39,18 @@ class Seen:
         os.replace(file + '.new', file)
 
     def get(self, rel, draw):
-        """{"units"}: what was seen, or None for a page that wasn't yet. {"saves"}: the page before and after each of the person's own
+        """{"units"}: what was seen, or None for a page that wasn't yet, or when that `isBroken`. {"saves"}: the page before and after each of the person's own
         saves since, as HTML from `draw`. {"saved"}: which saves those are, for `put`."""
         with _lock:
             kept = self._read(rel)
-            if not kept:
-                return {'units': None, 'saves': [], 'saved': ''}
+            if not kept or kept['units'] is None:
+                return {'units': None, 'saves': [], 'saved': '', 'isBroken': bool(kept)}
             os.utime(self.file(rel))  # it is thrown away a month after the page was last open
         try:
             saves = [[draw(was), draw(now)] for was, now in kept['saves']]
         except Exception:  # then they are marked, like any other change
             saves = []
-        return {'units': kept['units'], 'saves': saves, 'saved': version(json.dumps(kept['saves']).encode())}
+        return {'units': kept['units'], 'saves': saves, 'saved': version(json.dumps(kept['saves']).encode()), 'isBroken': False}
 
     def put(self, rel, asked):
         """Keep what was seen: {"units", "saved"}. Saves the page didn't know of yet stay for the next time."""
@@ -63,7 +67,7 @@ class Seen:
         try:
             with _lock:
                 kept = self._read(rel)
-                if not kept:
+                if not kept or kept['units'] is None:
                     return
                 was, now, saves = was.decode('utf8'), now.decode('utf8'), kept['saves']
                 if saves and saves[-1][1] == was:

@@ -214,10 +214,11 @@ class Page(mistune.HTMLRenderer):
         if re.match(r'[a-z][a-z0-9+.-]+:', url, re.I):
             return f'<a class="other" title="{html.escape(url)}">{text}</a>'
         found = self.find(url, is_wiki)
+        written = f'data-to="{html.escape(unquote(url))}"'  # for changes.js
         if not found:
-            return f'<a class="dead" title="No page found: {html.escape(unquote(url))}">{text}</a>'
+            return f'<a class="dead" {written} title="No page found: {html.escape(unquote(url))}">{text}</a>'
         rel, to = found
-        shown = f'<a class="pg" title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
+        shown = f'<a class="pg" {written} title="{html.escape(rel)}" href="{to}{html.escape(anchor(url))}">{text}</a>'
         if is_embed:
             self.embeds[shown] = rel, anchor(url)[1:]
         return shown
@@ -271,7 +272,8 @@ class Page(mistune.HTMLRenderer):
 
 
 def _ref(r, key, index):
-    return f'<a href="#fn{index}" class="footnote-ref" id="fnref{index}"><sup>{index}</sup></a>'
+    name = '' if key[0] == '\0' else f' data-to="{html.escape(key)}"'
+    return f'<a href="#fn{index}"{name} class="footnote-ref" id="fnref{index}"><sup>{index}</sup></a>'
 
 
 def _item(r, text, key, index):

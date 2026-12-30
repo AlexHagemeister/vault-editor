@@ -2,7 +2,7 @@
 // new text is drawn in place, and changes.js marks what changed. Waits while
 // something is being written or selected, and tells the editor when its file changes. Also the button that opens the file in its app.
 // Uses here, base, pathUrl, el and restoreTabs from reader.js, isWriting's writer, drawMarks and drawTray from comments.js,
-// ask, editing and editButton from editor.js, and isKept, wrapLoose, mark, marks and seenBefore from changes.js.
+// ask, editing and editButton from editor.js, and isKept, wrapLoose, mark, marks, isLit, isTold, nextOf, isKnown and seenBefore from changes.js.
 const LOOK_MS = 1500
 let stamp = document.body.dataset.stamp
 const blocks = root => [...root.children].filter(e => !isKept(e))
@@ -33,13 +33,13 @@ function tell(text, onclick, kind = '') {
 function drawNews() {
   if (news.className) return  // something more important is up
   news.hidden = true
-  const at = marks.filter(m => isLit(m) && !isTold(m) && !m.button.hidden).map(m => [m.button.getBoundingClientRect(), m.button])
-  const below = at.filter(([r]) => r.top >= innerHeight), above = at.filter(([r]) => r.bottom <= 0)
+  const at = marks.filter(m => isLit(m) && !isTold(m) && !m.button.hidden).map(m => [nextOf(m), m])
+  const below = at.filter(([r]) => r.top >= innerHeight), above = at.filter(([r]) => r.bottom <= TOP)
   const some = below.length ? below : above
   if (!some.length) return
   some.sort(([a], [b]) => (below.length ? a.top - b.top : b.top - a.top))
   tell(`${some.length} change${some.length === 1 ? '' : 's'} ${below.length ? 'below \u2193' : 'above \u2191'}`,
-    () => some[0][1].scrollIntoView({ block: some[0][0].height > innerHeight / 2 ? 'start' : 'center' }))
+    () => scrollBy(0, nextOf(some[0][1], true).top - innerHeight / 2))
 }
 addEventListener('scroll', () => { if (marks.length) drawNews() }, { passive: true })
 
@@ -139,8 +139,13 @@ if (!here) setInterval(() => { if (!document.hidden && !writer && (list.length |
 if (here && stamp) {
   wrapLoose(article)  // now, before anything remembers a place in the text
   // What changed since the last time, once someone can see the page.
-  const start = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', start); seenBefore().then(got => { if (!editing) mark(got) }) } }
-  document.addEventListener('visibilitychange', start)
+  const start = async () => {
+    if (document.hidden) return document.addEventListener('visibilitychange', start, { once: true })
+    const got = await seenBefore()
+    if (editing || isKnown) return
+    mark(got)
+    if (!got) setTimeout(() => { isKnown || start() }, 3000)
+  }
   start()
   const again = () => keepUp().catch(() => {}).finally(() => setTimeout(again, LOOK_MS))
   setTimeout(again, LOOK_MS)
