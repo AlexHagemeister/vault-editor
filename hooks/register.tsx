@@ -46,25 +46,32 @@ async function answers($: EngineInterface, url: string): Promise<boolean> {
 
 /** How often it may still try to start the reader, and whether this is a folder that never opens. */
 type Tries = { left: number; isNever?: true }
-type Here = { cwd: string; tries: Tries }
+/** The folder the session is in, and the look at it that is under way. */
+type Here = { cwd: string; tries: Tries; now?: Promise<void> }
 
 /**
- * Forget the folder when the session has moved to another. The desktop app starts Claude Code in a folder of its own
- * and moves it to the chat's folder later, without another session.start.
+ * Look at the session's folder, once at a time. The desktop app starts Claude Code in a folder of its own and moves it
+ * to the chat's folder later, without another session.start, so this follows it.
  */
-async function follow($: EngineInterface, here: Here): Promise<void> {
+async function check($: EngineInterface, here: Here): Promise<void> {
   const root = await $.session.root()
-  if (root === here.cwd) return
-  here.cwd = root
-  here.tries = { left: TRIES }
-  await update($, isUp, () => false)
-  await update($, folder, () => null)
+  const hasMoved = root !== here.cwd
+  if (hasMoved) Object.assign(here, { cwd: root, tries: { left: TRIES }, now: undefined })
+  if (here.now) return here.now
+  const now = openHere($, here, hasMoved).finally(() => {
+    if (here.now === now) here.now = undefined
+  })
+  here.now = now
+  return now
 }
 
 /** Ask the reader whether it is up, and open the session's folder in it (which starts it) when it isn't. */
-async function check($: EngineInterface, here: Here): Promise<void> {
-  await follow($, here)
+async function openHere($: EngineInterface, here: Here, hasMoved: boolean): Promise<void> {
   const { cwd, tries } = here
+  if (hasMoved) {
+    await update($, isUp, () => false)
+    await update($, folder, () => null)
+  }
   const at = await read($, folder)
   let up = at !== null && (await answers($, at.url))
   if (!up && tries.left > 0) {
@@ -82,11 +89,13 @@ async function check($: EngineInterface, here: Here): Promise<void> {
       await update($, folder, () => ({ at: opened.at, url: opened.url }))
       up = await answers($, opened.url)
     } catch (err) {
+      if (here.cwd !== cwd) return
       const why = err instanceof Error ? err.message : String(err)
       $.ui.log(`could not start the reader: ${why}`, { to: 'debug' })
       if (tries.left === 0) $.ui.toast('Vault Editor could not start, so links open as before. Its README says how to see why.')
     }
   }
+  if (here.cwd !== cwd) return
   if (up) tries.left = TRIES
   if (up !== (await read($, isUp))) await update($, isUp, () => up)
 }
@@ -187,7 +196,8 @@ export const register: Register = on => {
     if (e.command || e.isMeta) return next(e)
     let note = ''
     try {
-      if ((await $.session.root()) !== here.cwd) await check($, here)
+      // Usually a moment. When the reader is slow to start, the message goes first and the note comes with the next one.
+      if ((await $.session.root()) !== here.cwd) await Promise.race([check($, here), $.clock.sleep(1_000)])
       const at = (await read($, isUp)) ? await read($, folder) : null
       const open = at === null ? [] : (await comments($, at.url)).open
       if (open.some(c => !told.has(c.id))) {
