@@ -184,9 +184,9 @@ function measureGaps() {
  * Reads the text and says what to draw. Gives `items`, in order: { from, to } is where the cursor makes one show as it is
  * written, `off` is what to draw while it is elsewhere, `on` while it is there, and `within` an item that has to be on for
  * this one to count. Also `always`, what is drawn either way, and `wanted`, the pieces the reader still has to draw, by the
- * key each is kept under.
+ * key each is kept under. `held` has the drawings that were under what the cursor is in, by where that begins now.
  */
-function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn }) {
+function readPage(state, { gaps, drawn, above, kinds, signs, latest, refused, isMystIn }, held) {
   const doc = state.doc, text = doc.toString(), tree = CM.ensureSyntaxTree(state, doc.length, 400) ?? CM.syntaxTree(state)
   const items = [], always = []
   const line = pos => doc.lineAt(pos)
@@ -262,6 +262,13 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     return got ?? (isMyst ? latest.get(markdown) : undefined)
   }
 
+  /** Shows a drawing under an item, while the cursor is in it. When there is none for the new text yet, the one from before
+   * stays up. Otherwise it would be gone for as long as someone types, and what is below would jump. */
+  function showUnder(item, got, markdown, tag, what, at) {
+    item.below = got ?? (refused.has(markdown) ? undefined : held.get(item.from))
+    if (item.below) item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + item.below.key, () => el(tag, { className: 'piece under', innerHTML: item.below[what] })) }).range(at))
+  }
+
   // ---- Lines, and the space between blocks ----
   let last = { line: 0, below: above }
   const quiet = new Set()  // lines that take no space
@@ -304,6 +311,8 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
       item.on.push(lined)
       if (!got) item.off.push(lined)
     })
+    // In the line, not a block after it: with one there, CodeMirror can lose the end of the line when someone types in it.
+    if (isBelow) showUnder(item, got, inner(from, to), 'div', 'html', end)
     if (!got) return item
     const widget = new Shown(`${depth} ${kind} ${got.key}`, () => {
       const e = el('div', { className: 'piece' + (depth ? ' in' : '') })
@@ -313,8 +322,6 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
       return e
     })
     item.off.push(Decoration.replace({ block: true, widget }).range(start, end))
-    // In the line, not a block after it: with one there, CodeMirror can lose the end of the line when someone types in it.
-    if (isBelow) item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + got.key, () => el('div', { className: 'piece under', innerHTML: got.html })) }).range(end))
     return item
   }
 
@@ -391,13 +398,13 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
           return link(c, got, off)
         }
         const got = ask(raw, c.from), item = add({ from: c.from, to: c.to, within: own, piece: true })
+        // A picture stays, under its markdown.
+        if (name === 'Wiki' || name === 'Image') showUnder(item, got, raw, 'span', 'inside', c.to)
         if (!got) return
         if (name === 'Formula' && !/<math|<code title/.test(got.html)) return items.pop()
         const widget = new Shown('in ' + got.key, () => el('span', { className: 'piece', innerHTML: got.inside }))
         item.off.push(Decoration.replace({ widget }).range(c.from, c.to))
         item.on.push(faint.range(c.from, c.to))
-        // A picture stays, under its markdown.
-        if (name === 'Wiki' || name === 'Image') item.on.push(Decoration.widget({ side: 1, widget: new Shown('under ' + got.key, () => el('span', { className: 'piece under', innerHTML: got.inside })) }).range(c.to))
         return
       }
       if (name === 'Link' || name === 'Autolink' || name === 'URL') {
@@ -610,7 +617,7 @@ function readPage(state, { gaps, drawn, above, kinds, signs, latest, isMystIn })
     if (isDirective(node)) {
       const got = isFirst || !depth ? ask(inner(from, to), from) : undefined
       const kind = /^<\w+[^>]*? class="callout" data-kind="(\w+)"/.exec(got?.html)?.[1], first = line(from), end = line(to)
-      const item = whole(from, to, depth, /^<(?:div class=")?(pre|formula|box aside)\b/.exec(got?.html)?.[1] ?? 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: /^<figure[^>]*>\s*<p><img/.test(got?.html) })
+      const item = whole(from, to, depth, /^<(?:div class=")?(pre|formula|box aside)\b/.exec(got?.html)?.[1] ?? 'tabs', got, { look: kind ? inBox(from, to, depth, kind) : 'src', isBelow: got ? /^<figure[^>]*>\s*<p><img/.test(got.html) : isFirst || !depth })
       if (kind) item.on.push(faint.range(from, first.to), ...(end.number > first.number && /^[\s>]*[:`~]{3,}\s*$/.test(end.text) ? [faint.range(end.from, end.to)] : []))
       return
     }
@@ -795,14 +802,16 @@ function sharedEnds(a, b) {
  */
 async function openTyping({ text, isPlain, above, panel, draw, changed }) {
   const { EditorState, EditorView, StateEffect, StateField, Transaction } = CM
-  const shared = { gaps: measureGaps(), drawn: new Map(), above, kinds: new Map(), signs: new Map(), latest: new Map() }
-  const { drawn, latest } = shared
+  const shared = { gaps: measureGaps(), drawn: new Map(), above, kinds: new Map(), signs: new Map(), latest: new Map(), refused: new Set() }
+  const { drawn, latest, refused } = shared
   /** Gets the pieces the reader hasn't drawn yet. */
   async function fetchPieces({ pieces, properties, notes, links, page }) {
     const got = await draw({ pieces: [...pieces.values()], notes, links, page, properties: properties?.[1] })
     let n = 0
     for (const [key, { text }] of pieces) {
-      keep(key, got.pieces[n++])
+      const html = got.pieces[n++]
+      keep(key, html)
+      if (html === null) refused.add(text)
       if (page && drawn.has(key)) latest.set(text, drawn.get(key))
     }
     if (properties) keep(properties[0], got.properties)
@@ -839,8 +848,8 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
     return { ...was, on, set: Decoration.set(ranges.filter(Boolean), true) }
   }
   /** A slip in how something is drawn must not keep anyone from typing. Then the text shows as written. */
-  function read(state) {
-    try { return readPage(state, shared) } catch (err) {
+  function read(state, held = new Map()) {
+    try { return readPage(state, shared, held) } catch (err) {
       console.error(err)
       return { items: [], always: [], wanted: { pieces: new Map(), properties: null, notes: [], links: '' }, tree: CM.syntaxTree(state) }
     }
@@ -852,7 +861,10 @@ async function openTyping({ text, isPlain, above, panel, draw, changed }) {
       const isNew = tr.docChanged || tr.effects.some(e => e.is(redraw)) || CM.syntaxTree(tr.state) !== was.tree
       for (const e of tr.effects) if (e.is(hold)) now = { ...now, isHeld: e.value }
       if (!now.isAwake && (tr.isUserEvent('select') || tr.isUserEvent('input') || tr.effects.some(e => e.is(wake)))) now = { ...now, isAwake: true }
-      if (isNew) now = { ...now, ...read(tr.state), on: new Set(), set: null }
+      if (isNew) {
+        const held = new Map([...was.on].filter(i => i.below).map(i => [tr.changes.mapPos(i.from, -1), i.below]))
+        now = { ...now, ...read(tr.state, held), on: new Set(), set: null }
+      }
       return (now === was && !tr.selection) || (now.isHeld && !isNew) ? now : settle(now, tr.state)
     },
     provide: f => [EditorView.decorations.from(f, v => v.set)],
