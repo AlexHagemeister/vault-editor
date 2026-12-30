@@ -95,7 +95,27 @@ Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor 
 </tr>
 </table>
 
-**It reads MyST too,** the markdown of Jupyter Book and Curvenote. Figures, tables, notes, tabs, cards and cross-references are drawn while you read and while you edit, and "see Figure 3" takes you to Figure 3. It doesn't run code or build bibliographies.
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**It reads MyST too,** the markdown of Jupyter Book and Curvenote. Figures, tables, notes, tabs, cards and cross-references are drawn while you read and while you edit.
+
+Figures and tables get their numbers, and "see Figure 3" takes you to Figure 3.
+
+It doesn't run code or build bibliographies.
+
+</td>
+<td width="50%" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/myst-dark.webp">
+  <img src="docs/pictures/myst-light.webp" alt="A page of technical docs written in MyST, with two numbered figures, a link to one of them, a formula and a warning">
+</picture>
+
+</td>
+</tr>
+</table>
 
 Find any page by its name or its text with <kbd>Cmd</kbd> <kbd>O</kbd>. Browse folders with <kbd>Cmd</kbd> <kbd>&#92;</kbd>. Light and dark follow your system. On Linux, use <kbd>Ctrl</kbd>.
 

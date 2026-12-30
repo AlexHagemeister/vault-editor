@@ -14,7 +14,7 @@ const env = { ...process.env, VAULT_EDITOR_PORT: '8831', VAULT_EDITOR_HOME: path
 const { url } = JSON.parse(execFileSync('python3', [path.join(repo, 'server/reader.py'), 'open', root], { env }))
 const b = await chromium.launch({ channel: 'chrome' })
 const SIZE = { width: 560, height: 760 }
-const wiki = 'wiki/Spaced repetition.md', plan = 'plans/Move the newsletter.md'
+const wiki = 'wiki/Spaced repetition.md', plan = 'plans/Move the newsletter.md', guide = 'docs/Lantern guide.md'
 
 const frame = (dark, width, height, body) => `<style>
   * { box-sizing: border-box } body { margin: 0; width: ${width}px; height: ${height}px; position: relative; overflow: hidden; font: 15px/1.6 -apple-system, sans-serif;
@@ -36,6 +36,11 @@ for (const scheme of ['light', 'dark']) {
   await p.hover('main a:text("Active recall")')
   await p.waitForTimeout(900)
   const hover = await shot('hover')
+
+  await go(guide)
+  await p.locator('main h2:text("How a copy is made")').evaluate(e => scrollTo(0, e.getBoundingClientRect().top + scrollY - 70))
+  await p.waitForTimeout(300)
+  const myst = await shot('myst')
 
   await go(wiki)
   await p.keyboard.press('Meta+e')
@@ -72,7 +77,7 @@ for (const scheme of ['light', 'dark']) {
   const raw = escape(fs.readFileSync(path.join(root, wiki), 'utf8'))
   await make('before-after', 1200, 720, `<div class="card" style="left:56px;top:88px;width:520px;height:700px"><pre>${raw}</pre></div>
     <div class="card" style="left:500px;top:44px;width:${SIZE.width + 84}px">${picture(page)}</div>`)
-  for (const [name, from] of [['hover', hover], ['live', live], ['edit', edit], ['comments', comments]])
+  for (const [name, from] of [['hover', hover], ['live', live], ['edit', edit], ['comments', comments], ['myst', myst]])
     await make(name, 640, 680, `<div class="card" style="left:40px;${name === 'comments' ? 'bottom' : 'top'}:36px;width:560px">${picture(from)}</div>`)
 }
 await b.close()
