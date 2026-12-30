@@ -311,11 +311,22 @@ async function startEditing() {
     const known = version, now = await ask('/_source' + pathUrl(here))
     // A save may have finished in the meantime, and then this answer is the older one.
     if (busy || version !== known || now.version === version || (now.version === told && isChanged())) return
-    told = now.version
-    if (isChanged()) return meet('This file changed while you were editing.', () => mention('This file changed too, in another place. Save keeps both.'))
-    file = now.text  // first, or the new text would be taken for typing
-    version = now.version
-    area.value = file
+    if (isChanged()) {
+      told = now.version
+      return meet('This file changed while you were editing.', () => mention('This file changed too, in another place. Save keeps both.'))
+    }
+    const joined = await join().catch(() => null), next = joined ?? now  // a very long page can't be joined
+    // Right before the box changes: someone may have typed or saved by then. What is in the file comes first, or it would be taken for typing.
+    const take = () => {
+      if (busy || version !== known || isChanged()) return false
+      file = next.text
+      version = next.version
+      return true
+    }
+    if (joined) {
+      if (!(await area.join(joined.changes, joined.text, take))) return look()
+    } else if (take()) area.value = file
+    else return look()
     mention('This file changed, so this is its new text.')
   }
   editing = { put, leave, look }
