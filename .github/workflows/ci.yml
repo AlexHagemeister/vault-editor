@@ -40,6 +40,9 @@ jobs:
       - name: Check the scripts parse
         run: for f in server/*.js; do node --check "$f"; done
 
+      - name: Test where the marks of comments go
+        run: node --test tests/marks.mjs
+
       - name: Check and test the plugin
         run: |
           claude plugin validate .
