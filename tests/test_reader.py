@@ -3,7 +3,7 @@ import datetime, http.client, json, os, pathlib, re, shutil, socket, subprocess,
 HERE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE / 'server'))
 sys.dont_write_bytecode = True
-import comments, favor, myst, pages, reader, render, vault
+import comments, favor, myst, pages, reader, render, seen, vault
 from mistune.plugins import footnotes
 
 with socket.socket() as s:
@@ -651,6 +651,81 @@ class Commenting(unittest.TestCase):
         self.assertEqual(pathlib.Path(self.c.file).read_text(), '{broken')
 
 
+class Seeing(unittest.TestCase):
+    """What a person last saw of a page. What counts as a change is worked out in the page (changes.js)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name) + '/v'
+        write(self.root, {'a.md': '# A\n\nOne.\n', 'b.md': '![[a]]\n'})
+        for part in (vault, seen):
+            self.addCleanup(setattr, part, 'HOME', part.HOME)
+            part.HOME = os.path.realpath(tmp.name) + '/state'
+        self.f = vault.Folder('n', self.root)
+        self.f.seen = seen.Seen(self.root)
+
+    def get(self, rel='a.md'):
+        return self.f.seen.get(rel, lambda text: pages.whole(self.f, rel, text)[1])
+
+    def save(self, text):
+        self.f.save('a.md', text, self.f.source('a.md')['version'])
+
+    UNITS = [['x1', 'One.', 'p', ''], ['x2', 'See it.', 'p', 'b.md']]
+
+    def test_what_was_seen_comes_back(self):
+        self.save('# A\n\nTwo.\n')  # of a page nobody looked at, there is nothing to note
+        self.assertEqual(self.get(), {'units': None, 'saves': [], 'saved': ''})
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
+        self.assertEqual((self.get()['units'], self.get()['saves']), (self.UNITS, []))
+        self.assertEqual(self.get('b.md')['units'], None)
+        self.assertEqual(seen.Seen(self.root + '2').get('a.md', str)['units'], None)
+        file = pathlib.Path(self.f.seen.file('a.md'))
+        self.assertEqual((file.stat().st_mode & 0o777, file.parent.stat().st_mode & 0o777), (0o600, 0o700))
+
+    def test_own_saves_are_told_apart(self):
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
+        self.save('# A\n\nTwo.\n')
+        self.save('# A\n\nThree. <script>x</script>\n')
+        got = self.get()
+        self.assertEqual(len(got['saves']), 1)  # one after the other is one
+        self.assertIn('<p>One.</p>', got['saves'][0][0])
+        self.assertIn('Three.', got['saves'][0][1])
+        self.assertNotIn('<script', got['saves'][0][1])
+        write(self.root, {'a.md': '# A\n\nBy Claude.\n'})
+        self.save('# A\n\nBy Claude and me.\n')
+        self.assertEqual([('Three.' in a, 'By Claude.' in a, 'and me' in b) for a, b in self.get()['saves']], [(False, False, False), (False, True, True)])
+        # A page that knew of only the first save doesn't take the second away.
+        self.f.seen.put('a.md', {'units': [], 'saved': got['saved']})
+        self.assertEqual(len(self.get()['saves']), 2)
+        self.f.seen.put('a.md', {'units': [], 'saved': self.get()['saved']})
+        self.assertEqual(self.get()['saves'], [])
+
+    def test_drawing_an_old_text_leaves_the_page_as_it_is(self):
+        self.f.render('b.md')
+        was = self.f.stamp('b.md', is_drawn=True)
+        self.assertNotIn('embed', pages.whole(self.f, 'b.md', 'Old.')[1])
+        self.assertEqual((self.f.stamp('b.md', is_drawn=True), self.f.stamp('b.md')), (was, was))
+
+    def test_what_is_broken_or_old_marks_nothing_and_stops_no_save(self):
+        self.f.seen.put('a.md', {'units': self.UNITS, 'saved': ''})
+        for bad in ('', '{', '[]', '{"units": 1, "saves": []}', '{"units": []}'):
+            pathlib.Path(self.f.seen.file('a.md')).write_text(bad)
+            self.assertEqual(self.get()['units'], None, bad)
+            self.save(f'text {bad}')
+        for bad in (None, [], {}, {'units': [], 'saved': 1}, {'units': [['a']], 'saved': ''}, {'units': [['a', 'b', 'c', 1]], 'saved': ''}, {'units': 'x', 'saved': ''}):
+            with self.assertRaises(vault.Refused):
+                self.f.seen.put('a.md', bad)
+        self.f.seen.put('a.md', {'units': [['a', '\ud83d', 'p', '']], 'saved': ''})  # half a letter, as JavaScript may cut one
+        os.utime(self.f.seen.file('a.md'), (0, 0))
+        self.get()
+        vault.forget_old()  # it was just asked for
+        self.assertTrue(self.get()['units'])
+        os.utime(self.f.seen.file('a.md'), (0, 0))
+        vault.forget_old()
+        self.assertIsNone(self.get()['units'])
+
+
 class Favor(unittest.TestCase):
     """The card that asks for a star or a coffee."""
 
@@ -795,6 +870,13 @@ class Running(unittest.TestCase):
         self.assertEqual(self.post(path(one) + '_draw/..%2f..%2fsecret/s.md', parts)[0], 404)
         self.assertEqual(self.post(path(one) + '_draw/a.md', ['x'])[0], 400)
         self.assertEqual(file.read_text(), 'saved')
+        # What was seen of a page is for the reader's own pages, and for pages only.
+        sees = {'units': [['x', 'first', 'p', '']], 'saved': ''}
+        self.assertEqual(self.post(path(one) + '_seen/a.md', sees, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.post(path(one) + '_seen/..%2f..%2fsecret/s.md', sees)[0], 404)
+        self.assertEqual(self.get(path(one) + '_seen/a.md', headers={'Sec-Fetch-Site': 'cross-site'})[0], 403)
+        self.assertEqual(self.post(path(one) + '_seen/a.md', sees)[0], 200)
+        self.assertEqual([json.loads(self.get(path(f) + '_seen/a.md')[1])['units'] for f in (one, two)], [sees['units'], None])
         # Comments stay in their folder, and only the reader's own pages and programs here can leave them.
         note = {'put': [{'id': '1', 'path': 'a.md', 'raw': '', 'near': '', 'section': '', 'at': 0, 'note': 'Hello'}]}
         self.assertEqual(self.post(path(one) + '_comments', note, Origin='https://evil.example')[0], 403)

@@ -150,9 +150,32 @@ figcaption > p:last-child { margin-bottom: 0; }
 .key { padding: .1em .4em; font: .82em/1.4 var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; }
 .caps { font-variant: small-caps; }
 
-.fresh { animation: fresh 3.5s ease-out; border-radius: 4px; }
-@keyframes fresh { from, 30% { background-color: #ffd54a55; box-shadow: 0 0 0 .35rem #ffd54a55; } to { background-color: transparent; box-shadow: 0 0 0 .35rem transparent; } }
-@media (prefers-reduced-motion: reduce) { .fresh { animation: none; box-shadow: -.4rem 0 0 -.15rem #ffd54a; } }
+/* what changed (changes.js): a light over it until it was seen, and a bar beside it. Yellow and green are for comments. */
+#marks { position: absolute; top: 0; left: 0; }
+#marks[hidden], .editing #marks { display: none; }
+#marks > .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.light { position: absolute; pointer-events: none; border-radius: 5px; background: color-mix(in srgb, var(--link) 17%, transparent); transition: opacity 1.4s ease-out; }
+.light.seen { opacity: 0; }
+#marks > button { position: absolute; width: 16px; padding: 0; border: 0; border-radius: 4px; background: none; }
+#marks > button::before { content: ''; position: absolute; inset: 1px 6px; width: 3px; border-radius: 2px; background: var(--link); opacity: .75; transition: opacity .3s; }
+#marks > button:is(:hover, .lit, [aria-expanded=true])::before { opacity: 1; }
+#marks > button:hover { background: var(--on); }
+/* where something was taken out: a dash in a circle, between what is left */
+#marks > button.gone { border-radius: 50%; }
+#marks > button.gone::after { content: ''; position: absolute; inset: 1px; border: 1.5px solid var(--link); border-radius: 50%; opacity: .75; }
+#marks > button.gone::before { inset: 7px 4.5px auto; width: auto; height: 2px; }
+#marks > button.gone.lit { background: color-mix(in srgb, var(--link) 30%, transparent); }
+/* the old words, in place */
+div.was, .was > td > div { margin: .5em 0; padding: .4rem .8rem; border: 1px dashed var(--faint); border-radius: 6px; background: var(--side); color: var(--soft); font-size: 15px; font-weight: normal; line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+div.was:not(.whole), .was > td > div { max-height: 60vh; overflow: auto; }
+.was .path { display: block; }
+.was div + div { margin-top: .35em; }
+.was .code { font: .86em/1.5 var(--mono); }
+div.was.whole { padding-block: .6rem; }
+.was mark { background: color-mix(in srgb, var(--link) 25%, transparent); color: var(--text); }
+.was.whole > div { border: 0; background: var(--bg); }
+@media (prefers-reduced-motion: reduce) { .light, #marks > button::before { transition: none; } .light.seen { display: none; } }
+@media print { #marks { display: none; } }
 #news { position: fixed; z-index: 7; top: 3.2rem; left: 50%; transform: translateX(-50%); max-width: 90vw; background: var(--link); color: var(--bg); border-color: transparent; border-radius: 99px; box-shadow: var(--shadow); }
 #news.gone { background: var(--dead); color: var(--bg); cursor: default; }
 .editing #news:not(.gone), .editing #contents { display: none; }

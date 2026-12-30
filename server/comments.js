@@ -30,7 +30,7 @@ async function change(what, removed = null) {
 
 // ---- The page's text, without footnote numbers, and where each piece sits ----
 const article = document.querySelector('main')
-const skip = '.footnote-ref, .footnote-back, .back, .path, .embed, button, details:not(.callout)'
+const skip = '.footnote-ref, .footnote-back, .back, .path, .was, .embed, button, details:not(.callout)'
 /** The text of the page, or of a page embedded in it, without the ones embedded in that. */
 function textMap(root = article) {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, n => {

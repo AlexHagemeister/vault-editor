@@ -143,8 +143,8 @@ def keep_before(name, rel, data):
 
 
 def forget_old():
-    """Delete stored versions that are over a month old."""
-    for d, _, files in os.walk(os.path.join(HOME, 'before'), topdown=False):
+    """Delete stored versions that are over a month old, and what is known of pages nobody opened for as long."""
+    for d, _, files in (x for top in ('before', 'seen') for x in os.walk(os.path.join(HOME, top), topdown=False)):
         for n in files:
             if time.time() - os.path.getmtime(os.path.join(d, n)) > FORGET:
                 os.remove(os.path.join(d, n))
@@ -177,6 +177,8 @@ class Doc:
 
 
 class Folder:
+    seen = None  # reader.py gives it one, a Seen
+
     def __init__(self, name, root):
         self.name, self.root = name, root
         self.names, self._docs, self.scanned = {}, {}, 0.0
@@ -360,22 +362,25 @@ class Folder:
                     raise Refused(500, f'Saving failed ({err.strerror}). The text from before is in {kept}.')
                 raise Refused(500, f'Saving failed ({err.strerror}). The file is as it was.')
             self.scanned = 0.0
+            if self.seen:
+                self.seen.saved(rel, old, data)
             return version(data)
 
     def url(self, rel):
         return f'/{U.quote(self.name)}/{U.quote(rel)}'
 
-    def render(self, rel, above=(), shared=None):
+    def render(self, rel, above=(), shared=None, instead=None):
         """A page's title, properties and body as HTML.
 
         Pages embedded in it are drawn too, down to DEEPEST. `above` are the pages this one is inside of,
         and `shared` holds how many more may be drawn, so pages that embed each other come to an end, and the ones drawn already.
+        `instead` is a text to draw in place of the file's.
         """
         above, shared = above + (rel,), shared or self.fresh()
         shared['files'][rel] = self.state(rel)
-        props, text = properties(read(self.full(rel)))
+        props, text = properties(read(self.full(rel)) if instead is None else instead)
         body = self.drawer(rel, above, shared)(text)
-        if len(above) == 1:
+        if len(above) == 1 and instead is None:
             self.inside[rel] = shared['files']
         return title_of(props, text, rel), props, body
 

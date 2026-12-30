@@ -86,10 +86,10 @@ Claude writes a lot of markdown: plans, specs, notes, whole wikis. Vault Editor 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/live-dark.webp">
-  <img src="docs/pictures/live-light.webp" alt="A page with a change lit up">
+  <img src="docs/pictures/live-light.webp" alt="A page with a change lit up, and a bar beside it">
 </picture>
 
-**The page keeps up with Claude.** When Claude changes the page you have open, the new text appears and what changed lights up. One button takes you to it.
+**The page keeps up with Claude.** When Claude changes a page, the new text appears and what changed stays lit until you've looked at it. That also goes for changes made while the page was closed. Then a quiet bar stays in the margin. Click it to see what it said before. A small mark shows where something was taken out.
 
 </td>
 </tr>
@@ -198,7 +198,7 @@ It works in terminal sessions too. There, pages open in your browser.
 - When a session starts, it finds the project (the nearest folder above with `.obsidian` or `.git`, or else the session's own folder) and starts a small reader, `server/reader.py`, on port 8795. It checks on the reader every minute, and the reader quits ten minutes after the last session or page needs it.
 - It gives Claude two tools: one reads your open comments, and one answers them. When you send a message and there are new comments, it adds a line telling Claude how many and on which pages. Claude reads them when you ask.
 - It changes how links to markdown pages are drawn in Claude's messages. The messages themselves never change. While the reader is down, links open the way they did before.
-- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes stay in your browser.
+- In `~/.claude/vault-editor/` it keeps a list of the folders you opened, and in `before/` the text each save replaced: the last 50 versions of a page, for a month. In `seen/` it keeps the words of each page as you last saw them, with the addresses of its links and pictures, so that it can mark what changed. If you save a page, the text before and after your save is kept there too, until you next open the page. All of that is thrown away once you haven't opened the page for a month, and what changes after that isn't marked. In `comments/` it keeps the comments you leave, until you clear them. `favor.json` counts the days you read a page until the card about a star has come up. Unsaved changes stay in your browser.
 
 </details>
 
@@ -230,6 +230,7 @@ Try it on the made-up notes in `sample/`:
 claude --plugin-dir .            # try it
 claude plugin test .             # the chat side
 python3 tests/test_reader.py     # the reader
+node --test tests/changes.mjs    # how changes are found
 ```
 
 What's next is in the [issues](https://github.com/AlexHagemeister/vault-editor/issues). Three libraries and a few icons are copied in. [mistune](https://github.com/lepture/mistune) (BSD) turns markdown into HTML, and [latex2mathml](https://github.com/roniemartinez/latex2mathml) (MIT) turns formulas into something browsers can draw; both are trimmed. [CodeMirror](https://codemirror.net) (MIT) is the box you type in, as one file that `build/codemirror` can make again. The icons are from [Lucide](https://lucide.dev) (ISC).
