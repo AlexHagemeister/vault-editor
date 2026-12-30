@@ -180,7 +180,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.answer(f'Could not show {path}: {err}', 'text/plain', status=500)
 
     def do_POST(self):
-        """Save a page at /<folder>/_save/<path>, with {"text", "was"}, open one in its app at /<folder>/_open/<path>,
+        """Save a page at /<folder>/_save/<path>, with {"text", "was"}, join what was typed with what changed in the file at
+        /<folder>/_join/<path>, with {"text", "began", "was"} (Folder.join says how; it changes nothing), open one in its app at /<folder>/_open/<path>,
         draw parts of one for the editor at /<folder>/_draw/<path> (Folder.pieces says how; it changes nothing),
         say what the person saw of one at /<folder>/_seen/<path> (Seen.put), change the comments at /<folder>/_comments (Comments.change says how), or answer the card at /<folder>/_favor (favor.answer)."""
         if not self.is_ours() or self.headers.get('Origin') != f'http://{self.headers.get("Host")}' \
@@ -198,7 +199,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json({'may': favor.answer(asked.get('do') if isinstance(asked, dict) else None)})
             if here and rest == '_comments':
                 return self.json(here.comments.change(json.loads(sent)))
-            rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_open/', '_draw/', '_seen/')) else None
+            rel = here.at(rest[6:]) if here and rest.startswith(('_save/', '_join/', '_open/', '_draw/', '_seen/')) else None
             if not rel:
                 raise Refused(404, 'This file is no longer there.')
             if rest.startswith('_open/'):
@@ -216,6 +217,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.json(pages.drawn(here, rel, asked))
             if not isinstance(asked, dict) or not isinstance(asked.get('text'), str) or not isinstance(asked.get('was'), str):
                 raise Refused(400, 'That wasn\u2019t a page to save.')
+            if rest.startswith('_join/'):
+                if not isinstance(asked.get('began'), str):
+                    raise Refused(400, 'That wasn\u2019t a page to join.')
+                return self.json(here.join(rel, asked['text'], asked['began'], asked['was']))
             self.json({'version': here.save(rel, asked['text'], asked['was'])})
         except Refused as no:
             self.json({'error': str(no)}, no.status)

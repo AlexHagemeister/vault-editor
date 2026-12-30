@@ -156,7 +156,7 @@ Type `[[` to pick a page to link. Click a checkbox to tick it. One button switch
 </tr>
 </table>
 
-Claude may be working on the same file, so saving is careful. If the file changed since you opened it, nothing is overwritten. You see what's different and choose which version to keep. Unsaved text survives closing the page, and the last 50 versions of each page are kept for a month.
+Claude may be working on the same file, so saving is careful. If the file changed since you opened it, Save keeps both changes when they are in different places, and tells you. If they touch, nothing is overwritten: you see what's different and choose which version to keep. Unsaved text survives closing the page, and the last 50 versions of each page are kept for a month.
 
 One button opens the page in Obsidian, or in the app you use for markdown.
 
@@ -199,7 +199,7 @@ It works in terminal sessions too. There, pages open in your browser.
 ## Your files stay yours
 
 - **It sends nothing anywhere by itself.** What Claude reads, such as your comments when you ask it to look, goes to Claude like the rest of your chat. The reader listens on this computer only, and pages can't run scripts or load anything from the web.
-- **It writes a page only when you press Save.** It refuses if the file changed after you opened it.
+- **It writes a page only when you press Save.** If the file changed after you opened it, your changes are added to it, or you are asked when both changed the same place.
 - **It opens another app only when you press a button that says so:** Open, for a markdown page, or the two on the card below.
 - **It asks for a star once you've used it on ten different days.** The card has a button that says *Shut up forever*, and it means it. The days are counted in a file on your computer.
 - It shows markdown, pictures and PDFs in the folders you opened, and nothing else: no code, no settings or key files, nothing in hidden folders except `.claude`. It never opens your home folder as a whole.
