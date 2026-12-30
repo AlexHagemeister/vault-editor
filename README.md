@@ -13,6 +13,8 @@ For your Obsidian vault, your second brain, your LLM wiki, or any markdown Claud
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-7a4fd0?style=for-the-badge)](#install)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-buy%20me%20a%20coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/V1N723QW1K)
 
+https://github.com/user-attachments/assets/d0bfb9ba-fc5f-4b6b-a2a3-e41a302f77cb
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/before-after-dark.webp">
   <img src="docs/pictures/before-after-light.webp" alt="The same markdown file twice: as raw text, and as a page in Vault Editor">
